@@ -1,0 +1,27 @@
+{
+  "name": "@local/dsh-ue-tools",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "description": "Unreal Engine tools for DeepSeek Harness: asset-to-T3D export and a blocking subagent wait",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./export-asset": "./export-asset.js",
+    "./wait-agents": "./wait-agents.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "export-asset.js",
+    "wait-agents.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

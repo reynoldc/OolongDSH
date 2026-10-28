@@ -1,0 +1,50 @@
+{
+  "name": "@local/dsh-search-index",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Workspace path index for DeepSeek Harness: an index-backed glob tool plus a host-plane index service",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./service": "./lib/service.js",
+    "./policies": "./lib/policies.js",
+    "./settings-api": "./lib/settings-api.js",
+    "./standard": "./lib/standard.js",
+    "./client": "./lib/client.js",
+    "./glob": "./lib/glob.js",
+    "./log-core": "./lib/log-core.js",
+    "./scan": "./lib/scan.js",
+    "./pattern": "./lib/pattern.js",
+    "./query": "./lib/query.js",
+    "./store": "./lib/store.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/**/*.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/pattern.test.mjs test/root-policy.test.mjs test/glob-parity.test.mjs test/log-evidence.test.mjs",
+    "test:runtime": "node --test ../../tests/index-runtime.test.mjs ../../tests/runtime.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "external": ["react", "zod"],
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-settings-general",
+        "@deepseek-ai/dsh-client-ui-settings-plugins",
+        "@deepseek-ai/dsh-api-remotes"
+      ]
+    }
+  }
+}

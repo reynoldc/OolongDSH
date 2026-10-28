@@ -1,0 +1,9 @@
+# The local node_modules here is a throwaway verification harness: it is a
+# partial copy of the Harness installation used only to run test/smoke.mjs from
+# a checkout. Real installs resolve these as peer dependencies from the profile.
+node_modules/
+
+# Index files never live in the repository; the service writes them under
+# $DSH_HOME/storages/search-index.
+*.paths
+*.meta.json

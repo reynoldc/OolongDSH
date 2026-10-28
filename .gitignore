@@ -1,0 +1,3 @@
+# Temporary reference checkout and local packaging verification.
+/.reference-dsh-work/
+/.verification-artifacts/

@@ -1,0 +1,23 @@
+# ue-tools: two tools for Unreal Engine work.
+#
+# This patch is intentionally empty of `insert` rows: the tools are meant to be
+# mounted by the preset that wants them, so `ue-preset` names them by subpath:
+#
+#   - id: wait-agents
+#     name: '@local/dsh-ue-tools/wait-agents'
+#   - id: ue-export-asset
+#     name: '@local/dsh-ue-tools/export-asset'
+#
+# Mounting them globally here instead would put both into every preset's tool
+# catalog, including ones with no UE work at all. The package still declares a
+# patch because `dsh.bundle` requires one for the package to be selectable as a
+# profile bundle at all.
+#
+# An installation that does want them everywhere can uncomment this:
+#
+# - insert:
+#     - id: ue-tools
+#       name: '@local/dsh-ue-tools'
+#       config:
+#         timeoutMs: 600000
+[]

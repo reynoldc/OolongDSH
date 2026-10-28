@@ -1,0 +1,6 @@
+[
+  { "name": "@local/dsh-search-index", "path": "bundles/search-index" },
+  { "name": "@local/dsh-ue-tools", "path": "bundles/ue-tools" },
+  { "name": "@local/dsh-ue-preset", "path": "bundles/ue-preset" },
+  { "name": "@local/dsh-beautiful-talk", "path": "bundles/beautiful-talk" }
+]

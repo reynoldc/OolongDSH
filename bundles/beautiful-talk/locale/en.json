@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Beautiful Talk",
+    "description": "Displays assistant Markdown and Mermaid diagrams in the existing conversation flow, using the current Harness theme and local view controls."
+  }
+}

@@ -1,0 +1,53 @@
+# search-index bundle patch.
+#
+# Scope decision (see docs/02-UE模式工具增删与全局索引设计.md §2.7):
+#
+# The SERVICE is mounted here on the host plane. It is not a tool, it registers
+# no schema, and one instance serves every agent and every preset in the
+# process — which is exactly the shared-asset shape we want.
+#
+# The TOOLS are deliberately NOT mounted here. `ctx.tools.register` inside an
+# agent scope shadows a global registration of the same name, so every preset
+# that mounts `dsh-tool-fs-search` would keep its own `glob` and silently win
+# over a global one. The index-backed `glob` therefore has to replace
+# `tool-fs-search` *inside* the preset it is meant for. README.md carries the
+# exact snippet for `standard` and `ue`.
+- insert:
+    - id: search-index-policies
+      name: '@local/dsh-search-index/policies'
+    - id: oolong-preset-transform
+      name: '@local/dsh-search-index/standard'
+    # Bare-package Host row publishes the browser half; subpath rows are not
+    # client-module graph entries. It intentionally registers no global tools.
+    - id: search-index-ui
+      name: '@local/dsh-search-index'
+      config:
+        glob: false
+        grep: false
+        management: false
+    - id: search-index-settings
+      name: '@local/dsh-search-index/settings-api'
+    - id: search-index-service
+      name: '@local/dsh-search-index/service'
+      config:
+        # Refresh before replying once a settled index is older than this.
+        # A warm rebuild is ~0.8 s for 883k paths, so this can stay short.
+        ttlMs: 300000
+        # Extra roots are machine-specific and belong in the profile patch,
+        # not in a shared bundle. Declare them there, for example:
+        #   extraRoots:
+        #     - D:\EngineSource\Engine
+        extraRoots: []
+        excludes:
+          - __ExternalActors__
+          - __ExternalObjects__
+          - GeneratedSoundBanks
+          - Intermediate
+          - DerivedDataCache
+          - Saved
+          - Binaries
+          - .git
+- id: preset-standard
+  name: '@deepseek-ai/dsh-agent-preset'
+  inject:
+    - oolongPresetTransform
