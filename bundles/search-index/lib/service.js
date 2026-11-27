@@ -1,6 +1,7 @@
 import {Service} from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import {basename} from 'node:path';
+import {performance} from 'node:perf_hooks';
 import {configuredRoots,configurationMatches,normalizeRoot,rootKey} from './root-policy.js';
 import {prepareQuery,queryBuffer} from './query.js';
 import {buildIndex,readMeta,readSnapshot,removeIndex,isStale,DEFAULT_EXCLUDES,DEFAULT_TTL_MS} from './store.js';
@@ -86,27 +87,37 @@ export class SearchIndexService extends Service {
   }
   async ensure(workspace,signal){
     const state=this.state(workspace);
+    // `rebuilt` is reported to callers so a slow reply can be attributed to
+    // publishing a snapshot rather than to the path match itself.
+    let rebuilt=false;
     for(let attempt=0;attempt<3;attempt++){
       signal?.throwIfAborted();
       if(state.clearing)await waitFor(state.clearing,signal);
-      if(state.building)await waitFor(state.building,signal);
+      if(state.building){rebuilt=true;await waitFor(state.building,signal);}
       let snapshot=await readSnapshot(state.workspace);
       if(state.dirty || !snapshot || !configurationMatches(snapshot.meta,this.rootsFor(workspace),this.excludesFor(workspace)) || isStale(snapshot.meta,this.policyFor(workspace).ttlMs)){
         snapshot=await this.rebuild(state,signal);
+        rebuilt=true;
       }
       if(!state.dirty && configurationMatches(snapshot.meta,this.rootsFor(workspace),this.excludesFor(workspace))){
         state.meta=snapshot.meta;
-        return {...snapshot,workspace:state.workspace};
+        return {...snapshot,workspace:state.workspace,rebuilt};
       }
     }
     throw new Error('Workspace changed repeatedly during index rebuild; retry or use source=scan');
   }
   async query(workspace,pattern,options={}){
     const query=prepareQuery(pattern); // unsupported syntax must fail before build
+    // Split the reply: `waitMs` is snapshot read/refresh/queued shared build,
+    // `matchMs` is the in-memory path match. Both include no model time.
+    const started=performance.now();
     const snapshot=await this.ensure(workspace,options.signal);
     options.signal?.throwIfAborted();
+    const readyAt=performance.now();
     const result=queryBuffer(snapshot.buffer,snapshot.meta.roots,query,{path:options.path,limit:options.limit,signal:options.signal});
-    return {...result,meta:snapshot.meta};
+    const finishedAt=performance.now();
+    const ms=value=>Math.max(0,Math.round(value));
+    return {...result,meta:snapshot.meta,timing:{waitMs:ms(readyAt-started),matchMs:ms(finishedAt-readyAt),rebuilt:snapshot.rebuilt===true}};
   }
   invalidate(workspace){const state=this.state(workspace);state.revision++;state.dirty=true;}
   async rebuildNow(workspace,signal){

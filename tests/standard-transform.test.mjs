@@ -17,7 +17,7 @@ async function load(options={}){
   const sources=new Map([
     ['@deepseek-ai/cordis',moduleUrl(`
       export class Service { constructor(ctx,name){this.ctx=ctx;this.name=name;ctx.reflect.provide(name,this);} }
-      export class Fiber { ${options.missingFiberContract?'':'_resolveConfig(){}'} }
+      export class Fiber { ${options.missingFiberContract?'':options.resolveConfigOnly?'resolveConfig(){}':'_resolveConfig(){}'} }
       export class EventsService { ${options.missingWaterfall?'':'waterfall(){}'} }
     `)],
     ['@deepseek-ai/cordis-plugin-loader',moduleUrl('export class EntryGroup { static key=Symbol.for("cordis.group"); }')],
@@ -89,7 +89,18 @@ function fixture(loaded,{config=baseline(),entryOptions={},fiber={},entries,miss
     assert.equal(calls,1);
     return result;
   }
-  return {ctx,service,entry,owner,warnings,run,listener:listeners[0].listener,config};
+  // Cordis 4.1.x: internal/config dispatches (fiber, next) with no `this` binding.
+  function runFiberArg(raw=config,resolved=raw,thisArg=undefined){
+    let calls=0;
+    const result=listeners[0].listener.call(thisArg,owner,function(...args){
+      calls++;
+      assert.deepEqual(args,[],'Cordis next() has no replacement arguments');
+      return resolved;
+    });
+    assert.equal(calls,1);
+    return result;
+  }
+  return {ctx,service,entry,owner,warnings,run,runFiberArg,listener:listeners[0].listener,config};
 }
 function freezeDeep(value){
   if(value && typeof value==='object'){
@@ -100,6 +111,7 @@ function freezeDeep(value){
 }
 
 const supported=await load();
+const fake4_1=()=>load({resolveConfigOnly:true,cordisVersion:'4.1.0',loaderVersion:'1.1.0',presetVersion:'0.2.2-rc.5'});
 
 test('exports only a default Host Service class with a Loader dependency',()=>{
   assert.deepEqual(Object.keys(supported.module),['default']);
@@ -131,8 +143,29 @@ test('replaces the unique official row without changing raw config or any other 
   assert.throws(()=>{shadow.status={applied:false,reason:'external overwrite'};},TypeError);
 });
 
-test('uses and preserves the inner continuation result, including other transforms',()=>{
-  const raw=freezeDeep(baseline());
+// Cordis 4.1.0 renamed Fiber._resolveConfig to Fiber.resolveConfig and moved the
+// Fiber from `this` to the first listener argument. Both lines must transform.
+test('Cordis 4.1.x fiber-argument dispatch and resolveConfig still transform standard',async()=>{
+  const loaded=await fake4_1();
+  const raw=freezeDeep(baseline()),snapshot=structuredClone(raw);
+  const f=fixture(loaded,{config:raw});
+  assert.equal(f.service.status.applied,false,'compat check must pass for the 4.1.x contract');
+  const result=f.runFiberArg(raw);
+  const expected=structuredClone(snapshot);
+  expected.plugins[2].name=LOCAL;
+  delete expected.plugins[2].config;
+  assert.deepEqual(result,expected);
+  assert.deepEqual(raw,snapshot);
+  assert.equal(f.service.status.applied,true);
+  assert.match(f.service.status.reason,/Replaced/);
+  assert.deepEqual(f.warnings,[]);
+  // The no-`this` shape must not silently skip: an unrelated entry stays intact.
+  const other=fixture(loaded,{config:raw,entryOptions:{id:'preset-other'}});
+  assert.equal(other.runFiberArg(raw),raw);
+  assert.equal(other.service.status.applied,false);
+});
+
+test('uses and preserves the inner continuation result, including other transforms',()=>{  const raw=freezeDeep(baseline());
   const resolved={...raw,description:'inner transform description',additional:'keep',
     plugins:[...raw.plugins,{id:'inner',name:'user:inner'}]};
   const f=fixture(supported,{config:raw});
@@ -258,7 +291,7 @@ test('missing/renamed/ambiguous preset-standard entries are diagnosed without be
 });
 
 test('already activating/loaded/failed presets are never retrofitted or restarted',()=>{
-  for(const fiber of [{state:1},{state:2,config:baseline()},{state:3},{state:0,config:baseline()}]){
+  for(const fiber of [{state:1},{state:2,config:baseline()},{state:3},{state:4},{state:0,inertia:Promise.resolve()}]){
     const f=fixture(supported,{fiber:{...fiber,restart(){assert.fail('must not restart a loaded preset');}}});
     const rawSnapshot=structuredClone(f.config);
     assert.equal(f.run(),f.config);
@@ -271,9 +304,9 @@ test('already activating/loaded/failed presets are never retrofitted or restarte
 
 test('version drift and capability drift warn/skip but still provide a ready gate',async()=>{
   const cases=[
-    [{cordisVersion:'4.0.6'},/cordis@4.0.6; expected 4.0.5/],
-    [{loaderVersion:'1.0.7'},/cordis-plugin-loader@1.0.7; expected 1.0.6/],
-    [{presetVersion:'0.2.1'},/dsh-agent-preset@0.2.1; expected 0.2.1-rc.3/],
+    [{cordisVersion:'4.0.6'},/cordis@4.0.6; expected 4\.0\.5 \| 4\.1\.0/],
+    [{loaderVersion:'1.0.7'},/cordis-plugin-loader@1.0.7; expected 1\.0\.6 \| 1\.1\.0/],
+    [{presetVersion:'0.2.1'},/dsh-agent-preset@0\.2\.1; expected 0\.2\.1-rc\.\* \| 0\.2\.2-rc\.\*/],
     [{missingFiberContract:true},/Unsupported Cordis\/Loader\/AgentPreset/],
     [{missingWaterfall:true},/Unsupported Cordis\/Loader\/AgentPreset/],
     [{missingGroupMarker:true},/Unsupported Cordis\/Loader\/AgentPreset/],

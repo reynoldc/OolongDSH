@@ -117,7 +117,8 @@ export async function applyExportAsset(ctx, config = {}) {
         'Export one Unreal asset (.uasset / .umap) to readable T3D text so its Blueprint graph, AnimGraph, or defaults can be analysed. ' +
         'Runs the local ue-t3d-export skill script, which launches UnrealEditor-Cmd with an AssetExportTask and quits the editor when done. ' +
         'Returns the exported file path plus a richness verdict: a T3D that carries only default values is not a usable graph export. ' +
-        'Use this instead of invoking the export through a shell, which cannot give an editor launch its own timeout budget.',
+        'SLOW (launches a separate editor) and the LAST resort: try PHEditorPortal MCP tools (mcp__PHEditorPortal__*) first, then other asset-reading mcp__* tools, and use this only when none is available, the Editor is not running, or MCP output is insufficient. ' +
+        'When an export is needed, use this instead of invoking it through a shell, which cannot give an editor launch its own timeout budget.',
       parameters: {
         asset: {
           type: 'string',

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Oolong presets",
+    "description": "Adds two agent modes to the new-session mode picker: Lightweight development (lite-dev) for general coding with core tools, and UE development (ue) for Unreal Engine work with index-backed search, asset export and a blocking subagent wait. Existing sessions keep the mode they were started with. The UE mode needs the Oolong search-index and ue-tools bundles installed; without them it is marked as failed and hidden from the picker."
+  }
+}

@@ -27,6 +27,10 @@
         management: false
     - id: search-index-settings
       name: '@local/dsh-search-index/settings-api'
+    - id: search-index-analytics
+      name: '@local/dsh-search-index/analytics'
+    - id: search-index-analytics-api
+      name: '@local/dsh-search-index/analytics-api'
     - id: search-index-service
       name: '@local/dsh-search-index/service'
       config:
@@ -47,6 +51,11 @@
           - Saved
           - Binaries
           - .git
+    # Source symbol index (class/inheritance/declaration candidates). Inert until a
+    # workspace turns it on in Settings > Search index and picks a project type;
+    # it never parses on startup and never starts a build by itself.
+    - id: search-index-symbols
+      name: '@local/dsh-search-index/symbols'
 - id: preset-standard
   name: '@deepseek-ai/dsh-agent-preset'
   inject:

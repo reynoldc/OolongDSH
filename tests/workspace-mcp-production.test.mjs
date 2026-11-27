@@ -1,0 +1,20 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const electron=process.env.OOLONG_TEST_ELECTRON??path.join(process.env.LOCALAPPDATA??'','Programs','DeepSeek Harness','DeepSeek Harness.exe');
+const runtime=process.env.OOLONG_TEST_RUNTIME??path.join(path.dirname(electron),'resources','app.asar','dsh');
+test('production workspace router on actual Desktop Agent/Workspace/SDK',{skip:!fs.existsSync(electron),timeout:90000},()=>{
+  const result=spawnSync(electron,['--expose-internals',path.join(repo,'scripts/run-workspace-mcp-production.mjs'),runtime],{cwd:repo,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},encoding:'utf8',timeout:80000,maxBuffer:8*1024*1024});
+  assert.ifError(result.error);assert.equal(result.status,0,result.stdout+'\n'+result.stderr);
+  assert.match(result.stdout,/WORKSPACE_MCP_PRODUCTION_PASS/);
+  const lines=result.stdout.split('\n').filter(l=>l.startsWith('WORKSPACE_MCP_PRODUCTION_REPORT '));assert.equal(lines.length,1);
+  const report=JSON.parse(lines[0].slice('WORKSPACE_MCP_PRODUCTION_REPORT '.length));assert.equal(report.status,'pass');assert.ok(report.electron);assert.equal(report.llmCalls,0);
+  assert.deepEqual(report.checks.map(c=>c.name).sort(),['production-assembly-final-gates','production-presentation-and-failure','production-first-request-assembly','production-single-flight-and-child','production-model-catalog-isolation','production-callback-and-schema-guards','production-resource-generation','production-cwd-no-rebind','production-config-invalidation-no-replay','production-legacy-conflict','production-full-pid-wire-write-proof'].sort());
+  assert.ok(report.connections>=7);assert.ok(report.evidence.every(e=>e.processes.every(p=>p.exited)));
+  for(const hash of Object.values(report.hashes))assert.match(hash,/^[a-f0-9]{64}$/);
+  console.log('PRODUCTION_VERIFIED '+JSON.stringify({node:report.node,electron:report.electron,checks:report.checks,connections:report.connections,limits:report.limits}));
+});

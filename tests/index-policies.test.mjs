@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {IndexPolicies,validatePolicy} from '../bundles/search-index/lib/policies.js';
+import {IndexPolicies,validatePolicy,validateSymbols} from '../bundles/search-index/lib/policies.js';
 
 const policy=()=>({extraRoots:[path.resolve('engine')],excludes:['Saved','.git'],ttlMs:300000});
 test('policy storage preserves workspace isolation, revisions and Unicode',async()=>{
@@ -20,6 +20,21 @@ test('policy storage preserves workspace isolation, revisions and Unicode',async
     assert.equal(races.find(r=>r.status==='rejected').reason.code,'INDEX_SETTINGS_CONFLICT');
     assert.ok(!(await fs.readdir(path.dirname(file))).some(n=>n.endsWith('.tmp')));
   }finally{await fs.rm(home,{recursive:true,force:true});}
+});
+test('symbol policy is optional, off by default and validated',()=>{
+  const off={enabled:false,autoUpdate:false,provider:'',sourceDirs:[],callMacros:[],identMacros:[]};
+  assert.equal(validatePolicy(policy()).symbols,undefined,'legacy policies stay unchanged');
+  assert.deepEqual(validateSymbols(undefined),off);
+  const ok=validateSymbols({enabled:true,provider:'unreal',sourceDirs:['Source','./Plugins/','Source'],callMacros:['J3_INIT_VALUE'],identMacros:[]});
+  assert.deepEqual(ok.sourceDirs,['Source','Plugins']);
+  assert.equal(ok.autoUpdate,false,'legacy symbol policies normalize the optional switch');
+  assert.equal(validateSymbols({...ok,autoUpdate:true}).autoUpdate,true);
+  for(const autoUpdate of [null,0,1,'true',{},[]])assert.throws(()=>validateSymbols({...ok,autoUpdate}),/autoUpdate.*boolean/);
+  assert.deepEqual(validatePolicy({...policy(),symbols:off}).symbols,off);
+  assert.throws(()=>validateSymbols({...off,enabled:true}),/project type/);
+  assert.throws(()=>validateSymbols({...off,provider:'godot'}),/Unknown/);
+  for(const dir of ['../x','/abs','C:/x','a/../b','a/*',''])assert.throws(()=>validateSymbols({...off,provider:'unreal',sourceDirs:[dir]}),undefined,dir);
+  for(const macro of ['1BAD','a b','x(y)'])assert.throws(()=>validateSymbols({...off,provider:'unreal',callMacros:[macro]}));
 });
 test('policy validation refuses relative paths, glob exclusions and invalid TTL',()=>{
   assert.throws(()=>validatePolicy({...policy(),extraRoots:['relative/engine']}));

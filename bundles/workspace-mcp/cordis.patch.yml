@@ -1,0 +1,10 @@
+# Host services only; every tool/resource/instruction is published in an exact Agent scope.
+- insert:
+    - id: workspace-mcp-store
+      name: '@local/dsh-workspace-mcp/store'
+    - id: workspace-mcp-router
+      name: '@local/dsh-workspace-mcp/router'
+    - id: workspace-mcp-settings-api
+      name: '@local/dsh-workspace-mcp/settings'
+    - id: workspace-mcp-client-entry
+      name: '@local/dsh-workspace-mcp'

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Oolong 预设模式",
+    "description": "在新建会话的模式选择器里提供两个模式：「精简开发」（lite-dev，通用开发，保留核心工具）和「UE 开发」（ue，Unreal Engine 开发，带索引搜索、资产导出和阻塞等待子代理）。已有会话保持启动时所选的模式。「UE 开发」依赖 Oolong 的 search-index 与 ue-tools 两个包；缺失时该模式会显示为加载失败并从选择器中隐藏。"
+  }
+}

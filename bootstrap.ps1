@@ -72,7 +72,7 @@ if ($null -ne $SelectedBundles) {
     $bundlePaths = @($bundles | ForEach-Object { $_.path })
 }
 $profileFiles = @(
-    'package.json', 'cordis.patch.yml', 'cordis.yml', 'pnpm-lock.yaml',
+    'package.json', 'cordis.patch.yml', 'cordis.yml', 'workspace-mcp.settings.json', 'pnpm-lock.yaml',
     'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock',
     '.pnpm-workspace-state-v1.json', '.pnpm-workspace-state.json',
     'node_modules/.modules.yaml', 'node_modules/.pnpm-workspace-state-v1.json',
@@ -244,11 +244,19 @@ $backupDir = Join-Path $profileDir ('oolong-backups/' + $runId)
 $snapshots = @()
 $mutationStarted = $false
 try {
-    $clientBuilder = Join-Path $repoRoot 'scripts/build-search-client.mjs'
-    if (Test-Path -LiteralPath $clientBuilder -PathType Leaf) {
-        Invoke-Native -Executable $nodePath -Arguments @($clientBuilder) -Directory $repoRoot -Action 'Build search-index settings client'
+    # Build only selected client packages. Unselected, dirty parallel sources
+    # must neither be regenerated nor packed by a narrow update.
+    $clientBuilders = @(
+        @{ Name = '@local/dsh-search-index'; Script = 'scripts/build-search-client.mjs'; Action = 'Build search-index settings client' },
+        @{ Name = '@local/dsh-workspace-mcp'; Script = 'scripts/build-workspace-mcp-client.mjs'; Action = 'Build workspace MCP settings client' }
+    )
+    foreach ($builder in $clientBuilders) {
+        if ($bundleNames -cnotcontains $builder.Name) { continue }
+        $clientBuilder = Join-Path $repoRoot $builder.Script
+        if (-not (Test-Path -LiteralPath $clientBuilder -PathType Leaf)) { throw "Missing selected client builder: $($builder.Script)" }
+        Invoke-Native -Executable $nodePath -Arguments @($clientBuilder) -Directory $repoRoot -Action $builder.Action
     }
-    # This preflight invokes the genuine Electron loader and UE activation using
+    # This preflight invokes the genuine Electron loader and bundle activation using
     # a disposable SOURCE profile; failure/conflicting user preset stops here.
     Invoke-RuntimeDiagnostic -Source
     New-Item -ItemType Directory -Path $tempDir | Out-Null
@@ -341,8 +349,9 @@ if (command === 'prepare') {
     Invoke-Native -Executable $nodePath -Arguments (@($pnpmPath, 'add', '--save-prod', '--ignore-scripts') + $tarballs) -Directory $profileDir -Action "pnpm add $($bundles.Count) packed bundles"
     Invoke-Native -Executable $nodePath -Arguments (@($helperPath, 'check', $stagedManifest, $manifestPath, $Profile, $bundleCatalogPath) + $tarballs) -Directory $repoRoot -Action 'Manifest preservation and fresh dependency verification'
     Invoke-RuntimeDiagnostic
-    # Detect any third-party attempt to change the user's patch; never accept it.
-    foreach ($snapshot in $snapshots | Where-Object { $_.Relative -in @('cordis.patch.yml', 'cordis.yml') }) {
+    # Detect external changes to user patch/config or owner MCP settings; never
+    # silently accept an installation that overwrites these machine-local bytes.
+    foreach ($snapshot in $snapshots | Where-Object { $_.Relative -in @('cordis.patch.yml', 'cordis.yml', 'workspace-mcp.settings.json') }) {
         $exists = Test-Path -LiteralPath $snapshot.Source -PathType Leaf
         if ($exists -ne $snapshot.Existed -or ($exists -and
             (Get-FileHash -LiteralPath $snapshot.Source -Algorithm SHA256).Hash -ne
@@ -350,7 +359,7 @@ if (command === 'prepare') {
             throw "User profile patch/config was changed by an external operation: $($snapshot.Relative)"
         }
     }
-    Write-Host 'Verified: real runtime source preflight AND installed UE activation passed.' -ForegroundColor Green
+    Write-Host 'Verified: selected source preflight AND actual installed bundle activation checks passed.' -ForegroundColor Green
     Write-Host 'Restart DeepSeek Harness to apply these packages to the existing GUI. A hot reload is not sufficient.' -ForegroundColor Cyan
     Write-Host "Backup: $backupDir"
     Write-Host "Artifacts: $artifactDir"

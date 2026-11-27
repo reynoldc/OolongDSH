@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-search-index",
-  "version": "0.3.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Workspace path index for DeepSeek Harness: an index-backed glob tool plus a host-plane index service",
@@ -9,7 +9,10 @@
     ".": "./index.js",
     "./service": "./lib/service.js",
     "./policies": "./lib/policies.js",
+    "./symbols": "./lib/symbols/plugin.js",
     "./settings-api": "./lib/settings-api.js",
+    "./analytics": "./lib/analytics.js",
+    "./analytics-api": "./lib/analytics-api.js",
     "./standard": "./lib/standard.js",
     "./client": "./lib/client.js",
     "./glob": "./lib/glob.js",
@@ -23,13 +26,15 @@
   "files": [
     "index.js",
     "lib/**/*.js",
+    "lib/symbols/cpp/vendor/*",
     "cordis.patch.yml",
     "README.md"
   ],
   "license": "MIT",
   "scripts": {
-    "test": "node --test test/pattern.test.mjs test/root-policy.test.mjs test/glob-parity.test.mjs test/log-evidence.test.mjs",
-    "test:runtime": "node --test ../../tests/index-runtime.test.mjs ../../tests/runtime.test.mjs"
+    "test": "node --test test/pattern.test.mjs test/root-policy.test.mjs test/glob-parity.test.mjs test/log-evidence.test.mjs test/analytics.test.mjs test/outside-directories.test.mjs",
+    "test:symbols": "echo Run under Desktop Electron (ELECTRON_RUN_AS_NODE=1): --test test/symbols.test.mjs test/symbol-index.test.mjs ../../tests/symbol-service-runtime.test.mjs ../../tests/symbol-auto-update-runtime.test.mjs",
+    "test:runtime": "node --test ../../tests/index-runtime.test.mjs ../../tests/runtime.test.mjs ../../tests/analytics-runtime.test.mjs ../../tests/analytics-http.test.mjs ../../tests/outside-directories-runtime.test.mjs"
   },
   "dsh": {
     "bundle": {
@@ -43,7 +48,9 @@
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-settings-general",
         "@deepseek-ai/dsh-client-ui-settings-plugins",
-        "@deepseek-ai/dsh-api-remotes"
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-session"
       ]
     }
   }

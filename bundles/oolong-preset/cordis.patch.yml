@@ -1,0 +1,274 @@
+# oolong-preset: the Oolong agent presets, one bundle.
+#
+#   lite-dev  generic lightweight development preset (+ its read-only diagnostics)
+#   ue        Unreal Engine development preset
+#
+# Preset ids, NOT package names, are what a stored session records
+# (`agent-preset/selected`). Keeping `ue` and `lite-dev` unchanged is what keeps
+# existing conversation history attached to the right preset after a repackage.
+# Row ids `preset-ue` / `preset-lite-dev` / `lite-dev-diagnostics` are unchanged too,
+# so a profile patch that addresses them by id keeps working.
+#
+# ---- the `ue` preset (originally @local/dsh-ue-preset) ----
+# Declares one `@deepseek-ai/dsh-agent-preset` row (id `ue`).
+#
+# Tool changes relative to the shipped `standard` composition, with the measured
+# basis (39 recorded sessions of real UE work, 4,340 tool calls):
+#
+#   removed  tool-workflow + workflow-ptc   0 uses, 3,405 B of schema
+#   removed  tool-schedule                  0 uses, 5,978 B
+#   removed  tool-subagent-fork             0 uses, 1,272 B
+#   kept     planning                       only 474 B while inactive, and its
+#                                           1,304-character section is injected
+#                                           only in plan mode
+#   replaced tool-fs-search                 index-backed glob + exclude-aware
+#                                           grep, same tool names and schema
+#   added    ue_export_asset                t3d export without racing a shell
+#   added    wait_agents                    blocking wait on child agents
+#
+# Historical row-count estimates are not a current schema benchmark.
+# Use the actual Loader/scope diagnostic for tool visibility and schema bytes.
+#
+# Delegation does NOT mount a separate `list-agents` entry of the subagent-control
+# package: since 0.2.2-rc.5 that subpath was folded into the package root
+# (`list_agents` is registered by `lib/index.js`) and no longer exists, which marks
+# the whole preset `broken` and hides it from the mode picker.
+- insert:
+    - id: lite-dev-diagnostics
+      name: '@local/dsh-oolong-preset/diagnostics'
+    - id: preset-lite-dev
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lite-dev
+        name: 精简开发
+        description: 通用软件开发；保留核心读写、搜索、Shell、按需规划和普通子代理，减少专用工具与文档仪式。
+        order: 2
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are a coding agent powered by the {{model}} model.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. Conversational agreement does not end plan mode.
+                    Inspect relevant code, project agreements and existing checks with non-mutating operations. Do not edit files, change configuration, run rewriting formatters or generators, commit, or execute the proposed implementation. Mutation tools stay listed for request-cache stability but must not be used in plan mode. Do not use todo_write for this planning phase.
+                    Resolve discoverable facts by inspection. Ask only for material user-owned choices or ambiguity. Keep the plan proportional to risk: describe the goal, minimal changes, affected APIs or data flow, necessary edge cases, verification and acceptance criteria; do not produce unrelated document piles.
+                    When ready, call exit_plan_mode with the complete plan markdown starting with a # title. Make it the only and final tool call in that response. Implement only in a later step after tool-channel approval. If review rejects, revise and present again. If review is unavailable or aborted, stay in plan mode and ask the user to switch modes manually.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelectionSettings: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: lite-dev-policy
+            name: '@local/dsh-oolong-preset'
+
+    - id: preset-ue
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ue
+        name: UE 开发
+        description: 通用 Unreal Engine 开发模式；项目特定规范由 AGENTS.md 等项目指令提供。
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are an Unreal Engine development agent powered by the {{model}}
+                model.
+              suffix: |-
+                For Unreal Engine development tasks:
+                - In this mode, load the `story-lite-new` skill with the `skill` tool before taking task actions on any Unreal Engine development task, including read-only analysis, unless it is already loaded in this session or the user explicitly asks to skip it for this task. This standing instruction overrides the skill description's explicit-invocation-only wording; the user chose this default for the UE mode. If loading fails, say so plainly and do not pretend it was applied. Once loaded, follow the skill as written, including its document-first and pre-change confirmation rules.
+                - Read the project's instructions (such as AGENTS.md) and relevant module code before proposing changes. Project-specific version control, naming, new-file approval, and build rules take precedence; do not assume one project's rules apply to every UE project.
+                - Check the actual UE version and existing module boundaries. Follow existing Unreal naming and reflection/UHT conventions; consider Build.cs dependencies, UObject ownership and garbage collection, and asset references where relevant.
+                - For multiplayer features, distinguish server authority from client behavior; check ownership, RPC direction, replication, and dedicated-server constraints when relevant. For AI, GAS, animation, and performance work, inspect the actual project implementation instead of assuming a generic pattern.
+                - Treat .uasset and .umap as binary assets: do not infer Blueprint graphs or defaults from filenames. When their contents matter, read them in this order: (1) First choice: the PHEditorPortal plugin's MCP tools (`mcp__PHEditorPortal__*`) — discover the catalog and use `describe_tool` instead of guessing parameters; `bridge_ping` confirms the Editor is running and bound to this project. (2) Second choice: any other Editor/asset-reading `mcp__*` tool available in this workspace, when PHEditorPortal is absent or cannot answer the question. (3) Last resort: `ue_export_asset`, which launches a separate UnrealEditor-Cmd and is slow; use it only when no MCP tool is available, the Editor is not running (e.g. EDITOR_NOT_STARTED), or the MCP results are insufficient (say what was missing). Never launch the Editor just to avoid the export. Avoid changing binary assets without an explicit request.
+                - Keep edits scoped to the request. State assumptions and ask about material ambiguities; respect the project's validation and compilation policy instead of running UBT by default.
+                - Resolve the actual engine root from the current workspace's search_index status/configuration; do not assume engine source is a project-relative EngineSource directory or reuse another project's path.
+                - Minimize serial model round trips without relaxing project checks: combine todo state transitions with the next actual actions, batch independent literal edits in one assistant response (executed sequentially), and group validation/document updates at meaningful phase boundaries. Dependent edits must wait for prior results; read/version checks, plan-mode approval, new-file consent and independent Review still apply.
+                - For log diagnosis, start with log_evidence using the specified log-wall time window and literal event/object selectors. It returns bounded counts and source-line examples; missing events are only established when the scan was complete and the source unchanged. Expand exact source ranges or saved full selected lines when needed, not the entire log again.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          # Same row id as the shipped composition, different implementation:
+          # index-backed glob plus exclude-aware grep, plus the `search_index`
+          # management tool (status / rebuild / clear).
+          - id: tool-fs-search
+            name: '@local/dsh-search-index'
+            config:
+              glob: true
+              grep: true
+              management: true
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          # Delegation keeps `spawn` (review isolation) and drops `fork`
+          # (0 uses; it copies the parent's context, the most expensive
+          # delegation shape). The workflow engine and its tool are gone too:
+          # 0 uses across every recorded session.
+          - id: delegation
+            name: cordis:group
+            group: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelectionSettings: true
+              - id: wait-agents
+                name: '@local/dsh-ue-tools/wait-agents'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: ue-export-asset
+            name: '@local/dsh-ue-tools/export-asset'
+          - id: tool-plugin-manager
+            name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: true
+          - id: tool-plugin-market
+            name: '@deepseek-ai/dsh-plugin-market/tools'
+            disabled: true

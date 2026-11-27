@@ -15,7 +15,7 @@ export function buildClientText(source, css) {
     `window.__ModuleLoader__.load({\n  id: '@local/dsh-search-index',\n  factory(require) {\n` +
     `    const module = { exports: {} };\n    const exports = module.exports;\n` +
     `    const __SEARCH_INDEX_CSS__ = ${JSON.stringify(css)};\n` +
-    source.split('\n').map(line => '    ' + line).join('\n') +
+    source.split('\n').map(line => line ? '    ' + line : '').join('\n') +
     `\n    return module.exports;\n  }\n});\n`;
   new vm.Script(bundle, {filename: outputPath});
   return bundle;

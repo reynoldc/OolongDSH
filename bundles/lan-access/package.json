@@ -1,0 +1,36 @@
+{
+  "name": "@local/dsh-lan-access",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reach the desktop DSH Web UI from a phone over a private network: a LAN listener with HTTP Basic Auth that presents every request to DSH as a loopback request.",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./listener": "./lib/listener.js",
+    "./forward": "./lib/forward.js",
+    "./auth": "./lib/auth.js",
+    "./client-script": "./lib/client-script.js",
+    "./net": "./lib/net.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

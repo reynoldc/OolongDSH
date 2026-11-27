@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LAN access",
+    "description": "Serves this machine's DSH Web UI on a private-network address so a phone can use it. A phone only needs the HTTP Basic Auth password: the listener redeems DSH's own launch token in-process and attaches the resulting browser session, so no token has to be copied anywhere. Every request is presented to DSH in loopback shape, so the API fence, session cookies, and plugins that only answer loopback clients keep working without widening any trust list. Turn it off to close the port; the desktop window is unaffected. Anyone who reaches the port and has the password gets this machine's full DSH control surface, including terminal and file tools, so keep it on a trusted network and use a long password."
+  }
+}

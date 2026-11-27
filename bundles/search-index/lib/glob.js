@@ -20,6 +20,7 @@ import { runScan } from './scan.js';
 import { queryScope, normalizeRoot } from './root-policy.js';
 import {saveFullResult,recoveryText} from './results.js';
 import {stat} from 'node:fs/promises';
+import {markSearch} from './analytics-evidence.js';
 
 /**
  * Resolve `defineTool` at call time.
@@ -182,22 +183,37 @@ export async function applyGlobTool(ctx, caps) {
       const target = resolveTarget(args.path, workdir);
       const targetPosix = normalizeRoot(target);
       const finish = async (paths,source) => {
+        markSearch(exec,{source,total:paths.length});
         const spill=paths.length>caps.maxResults ? await saveFullResult(ctx,exec,'glob-results.txt',paths.join('\n')) : undefined;
         return {paths:paths.slice(0,caps.maxResults),total:paths.length,source,...(paths.length>caps.maxResults?{recovery:recoveryText(spill)}:{})};
       };
-      const targetInfo=args.path===undefined ? undefined : await stat(target).catch(e=>{if(e.code==='ENOENT')throw new Error('Search path does not exist: '+target);throw e;});
       const roots = ctx.searchIndex.rootsFor(toPosix(workdir));
       const excludes=ctx.searchIndex.excludesFor(workdir);
+      markSearch(exec,{workspace:workdir,roots:[...roots],excludes:[...excludes],
+        scopePaths:args.path===undefined?[...roots]:[targetPosix],source:'unknown'});
+      const targetInfo=args.path===undefined ? undefined : await stat(target).catch(e=>{if(e.code==='ENOENT')throw new Error('Search path does not exist: '+target);throw e;});
       const wantScan = args.source === 'scan';
+      const outsideRoots=!roots.some(root=>isInsideRoot(targetPosix,root));
+      const pruned=needsScan(targetPosix,roots,excludes);
+      let reason=wantScan?'forced-scan':targetInfo?.isFile()?'file-scope':outsideRoots?'outside-roots':pruned?'excluded-directory':null;
 
-      if (!wantScan && !targetInfo?.isFile() && !needsScan(targetPosix, roots, excludes)) {
+      if (reason===null) {
         try {
+          markSearch(exec,{source:'index'});
           const result = await ctx.searchIndex.query(workdir,args.pattern,{path:queryScope(args.path,workdir),signal:exec.signal});
+          markSearch(exec,{snapshotBuiltAt:result.meta?.builtAt});
+          // Index timing is reported only when the service actually split it;
+          // an older service or a different implementation leaves it unknown.
+          const timing=result.timing;
+          if(timing&&Number.isFinite(timing.waitMs)&&Number.isFinite(timing.matchMs))
+            markSearch(exec,{indexWaitMs:timing.waitMs,indexMatchMs:timing.matchMs,indexRebuilt:timing.rebuilt===true});
           return finish(result.rows.map(row=>toWorkdirRelative(row.absolute,workdir)),'index');
         } catch(error) {
           if(error.code!=='ERR_GLOB_SCAN_REQUIRED')throw error;
+          reason='unsupported-pattern';
         }
       }
+      markSearch(exec,{source:'scan',reason});
 
       const scanTargets = args.path === undefined ? roots : [target];
       const scanned = [];

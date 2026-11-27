@@ -1,0 +1,18 @@
+{
+  "name": "@local/dsh-workspace-mcp",
+  "version": "0.1.0",
+  "description": "Owner-authorized workspace-scoped stdio MCP routing",
+  "type": "module",
+  "main": "index.js",
+  "exports": { ".": "./index.js", "./store": "./lib/settings.js", "./router": "./lib/router.js", "./settings": "./lib/settings-api.js", "./client": "./lib/client.js", "./package.json": "./package.json" },
+  "files": ["index.js", "cordis.patch.yml", "lib", "README.md"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "entry": "./lib/client.js",
+      "platform": "web",
+      "external": ["react", "zod"],
+      "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-ui-settings-general", "@deepseek-ai/dsh-client-ui-settings-plugins", "@deepseek-ai/dsh-api-remotes"]
+    }
+  }
+}

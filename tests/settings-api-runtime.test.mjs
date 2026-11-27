@@ -12,4 +12,5 @@ test('settings controller crosses real ClientRemoteService and Typert Gateway',{
   });
   assert.ifError(result.error);assert.equal(result.status,0,result.stdout+'\n'+result.stderr);
   assert.match(result.stdout,/PASS actual client namespace/);
+  assert.match(result.stdout,/PASS actual conversation props: Cordis declared analytics\/settings dependencies, both real namespace reads, initial controller fetch and optional-field validation/);
 });

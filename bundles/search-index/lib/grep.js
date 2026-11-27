@@ -18,7 +18,9 @@
 import {scanExcludes} from './store.js';
 import {saveFullResult,recoveryText} from './results.js';
 import {resolve} from 'node:path';
+import {stat} from 'node:fs/promises';
 import {globMatcher,testPath} from './pattern.js';
+import {markSearch} from './analytics-evidence.js';
 
 function explicitlyIncludesExtension(include,extension){
   if(!include || !include.includes('.') || include.endsWith('.*'))return false;
@@ -156,7 +158,9 @@ export async function applyGrepTool(ctx, caps) {
   const tool = defineTool({
     name: 'grep',
     description:
-      `Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. ` +
+      `Search file contents with a ripgrep regular expression. Use for function bodies, call sites, strings, logs and index fallbacks. ` +
+      `For C++/Unreal class/struct/enum location in unknown files or structural relationships, use symbol_query first when available; read known files directly. ` +
+      `Returns matching lines with line numbers, grouped by file. ` +
       `Returns up to ${caps.maxMatches} matches; capped results and long lines save a complete result when spill storage is available. ` +
       `Generated asset directories and binary asset extensions (.uasset, .umap, .ubulk, .uexp, .pak) are skipped ` +
       `because they can never match text; pass an "include" naming one to search it anyway.`,
@@ -205,6 +209,15 @@ export async function applyGrepTool(ctx, caps) {
     async execute(args, exec) {
       const input = parseGrepArgs(args);
       const workdir=exec.agent ? await ctx.workingDirectory.ensure(exec.agent,exec.signal) : process.cwd();
+      markSearch(exec,{workspace:workdir,roots:[...ctx.searchIndex.rootsFor(workdir)],
+        excludes:[...ctx.searchIndex.excludesFor(workdir)],scopePaths:[resolve(workdir,args.path??'.')],
+        source:'live',reason:'content-search'});
+      // Classify an explicit file as access to its parent directory without
+      // inferring filesystem reads from returned grep candidates.
+      if(args.path!==undefined){
+        const info=await stat(resolve(workdir,args.path)).catch(()=>null);
+        if(info?.isFile())markSearch(exec,{scopeIsFile:true});
+      }
       const run = await runRipgrep(
         ctx,
         exec,
@@ -214,7 +227,7 @@ export async function applyGrepTool(ctx, caps) {
         caps.graceMs,
         8192,
       );
-      if (run.noMatches) return { matches: [],total:0 };
+      if (run.noMatches) { markSearch(exec,{total:0}); return { matches: [],total:0 }; }
       const matches = [];
       for (const raw of parseGrepMatches(run.stdout)) {
         matches.push({
@@ -223,6 +236,7 @@ export async function applyGrepTool(ctx, caps) {
           line: raw.line,
         });
       }
+      markSearch(exec,{total:matches.length});
       const truncated=matches.length>caps.maxMatches || matches.some(m=>Buffer.byteLength(m.line,'utf8')>caps.maxLineBytes);
       const spill=truncated?await saveFullResult(ctx,exec,'grep-results.txt',formatMatches(matches,{maxMatches:Infinity,maxLineBytes:Infinity})):undefined;
       return {matches:matches.slice(0,caps.maxMatches).map(m=>({...m,line:previewLine(m.line,caps.maxLineBytes)})),total:matches.length,

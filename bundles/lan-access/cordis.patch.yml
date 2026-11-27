@@ -1,0 +1,24 @@
+# lan-access bundle patch.
+#
+# Mounts the LAN listener that lets a phone reach this machine's DSH Web UI
+# while DSH itself stays bound to 127.0.0.1 on its own (desktop-assigned) port.
+#
+# The listener needs a bind address and a Basic Auth credential. Both are
+# machine-specific, so the real values live in the profile's user patch layer
+# ($DSH_HOME/profiles/<name>/cordis.patch.yml), not here. A row with the same
+# `id` replaces this row's whole `config` and wins on priority:
+#
+#   - id: lan-access
+#     name: '@local/dsh-lan-access'
+#     config:
+#       listenHost: 0.0.0.0
+#       listenPort: 7788
+#       basicAuth:
+#         username: oolong
+#         password: <a long random password>
+#
+# Without that override the plugin refuses to start the listener and logs why,
+# so a half-configured row is loud instead of silently unreachable.
+- insert:
+    - id: lan-access
+      name: '@local/dsh-lan-access'

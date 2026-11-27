@@ -41,6 +41,9 @@ try{
   root.provide('systemPrompt',{section(){},getSectionOrder:()=>1,tools(){}});
   const {ToolRuntime}=await import('@deepseek-ai/dsh-tools');
   await root.plugin(ToolRuntime);
+  // DSH 0.2.2-rc.5 moved execution behind a selected executor; the runtime alone
+  // refuses to dispatch tools. Mount the shipped native executor.
+  await root.plugin(await import('@deepseek-ai/dsh-tool-executor-native'));
   const tools=root.tools;
   root.provide('workingDirectory',{ensure:async()=>workspace,get:()=>workspace});
   const {LocalSpillStore}=await import('@deepseek-ai/dsh-spill-local');

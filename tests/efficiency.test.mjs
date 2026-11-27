@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as efficiency from '../bundles/search-index/lib/efficiency.js';
 
 const NAME = 'oolong:efficient-execution';
-const OWNED_TOOLS = ['glob', 'grep', 'search_index', 'log_evidence'];
+const OWNED_TOOLS = ['glob', 'grep', 'search_index', 'log_evidence', 'symbol_query'];
 
 /**
  * Fixture-scoped prompt inclusion only, not an actual mounted-runtime diagnostic.
@@ -134,13 +134,67 @@ test('log instructions appear only when the scoped log_evidence tool exists', ()
   assert.match(f.render(scope), /Use log_evidence with fixed timestamp\/object selectors/);
 });
 
+test('symbol-first guidance is scoped to actual symbol_query visibility, not symbol_index or other search tools', () => {
+  const f = mount(fixture());
+  const standard = {id: 'standard'}, ue = {id: 'ue'}, host = {id: 'host'}, legacy = {id: 'legacy'};
+  f.tools(standard, OWNED_TOOLS); f.tools(ue, OWNED_TOOLS);
+  f.tools(host, ['read', 'pwsh']); f.tools(legacy, ['glob', 'grep', 'symbol_index']);
+  assert.match(f.render(standard), /C\+\+\/Unreal source retrieval/);
+  assert.equal(f.render(standard), f.render(ue));
+  assert.equal(f.render(host), '');
+  assert.doesNotMatch(f.render(legacy), /C\+\+\/Unreal source retrieval|symbol_query/);
+  f.tools(standard, ['glob', 'grep']);
+  assert.doesNotMatch(f.render(standard), /C\+\+\/Unreal source retrieval|symbol_query/);
+  assert.match(f.render(ue), /C\+\+\/Unreal source retrieval/, 'unloading another scope cannot suppress UE guidance');
+});
+
+test('symbol retrieval rules cover type location, structural actions and same-name disambiguation', () => {
+  const f = mount(fixture()), scope = {};
+  f.tools(scope, ['symbol_query']);
+  const text = f.render(scope);
+  for (const rule of [
+    /class\/struct\/enum in an unknown file, use symbol_query action=find first, not project-wide grep/,
+    /bases, derived classes, interface implementers, member declarations, override candidates or reflection tags/,
+    /corresponding action\/filter first; disambiguate same-name targets by qname\/file/,
+    /Read the returned file:line before analysis or edits/,
+    /syntactic candidates, not compiler-verified/,
+  ]) assert.match(text, rule);
+});
+
+test('symbol retrieval rules retain scoped fallback, manual-first builds and current-source verification', () => {
+  const f = mount(fixture()), scope = {};
+  f.tools(scope, ['symbol_query']);
+  const text = f.render(scope);
+  for (const rule of [
+    /On disabled\/not-ready, explain and fall back to glob\/grep/,
+    /never start symbol_index action=build without the user's request/,
+    /Missing, unresolved or ambiguous results allow scoped fallback/,
+    /no match is negative evidence only for the indexed directories, not the whole project/,
+    /stale\/updating snapshots can locate candidates, but verify current source before claiming facts/,
+  ]) assert.match(text, rule);
+});
+
+test('symbol retrieval rules skip known files, text searches, repeated targets and per-task status calls', () => {
+  const f = mount(fixture()), scope = {};
+  f.tools(scope, ['symbol_query']);
+  const text = f.render(scope);
+  for (const rule of [
+    /Read a known file directly/,
+    /use grep for function bodies, call sites, strings, logs and content outside index coverage/,
+    /Do not repeat queries for an already located, unchanged target/,
+    /do not wait for an update or run a status check before every task/,
+  ]) assert.match(text, rule);
+});
+
 test('all visible prompt variants stay concise and preserve required execution and safety policies', t => {
   const f = mount(fixture());
-  for (const names of [['glob'], ['grep'], ['search_index'], ['log_evidence'], OWNED_TOOLS]) {
+  for (const names of [['glob'], ['grep'], ['search_index'], ['log_evidence'], ['symbol_query'], OWNED_TOOLS]) {
     const scope = {};
     f.tools(scope, names);
     const text = f.render(scope);
-    assert.ok(text.length <= 2500, `prompt length ${text.length} exceeds the 2500-character budget`);
+    // Preserve the original non-symbol budget; the targeted symbol rules get a separate bounded allowance.
+    const budget = names.includes('symbol_query') ? 3600 : 2500;
+    assert.ok(text.length <= budget, `prompt length ${text.length} exceeds the ${budget}-character budget`);
     assert.ok(text.length > 0);
     for (const rule of [
       /Review, permissions, human approval, filesystem approvals, plan mode, Story-lite and new-file scope consent stay unchanged/,

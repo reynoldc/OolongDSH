@@ -16,7 +16,7 @@ $bundleCatalogPath = Join-Path $repoRoot 'scripts/bundles.json'
 $catalog = Get-Content -LiteralPath $bundleCatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $bundles = @($catalog)
 $bundleNames = @($bundles | ForEach-Object { $_.name })
-if (($bundleNames -join '|') -cne '@local/dsh-search-index|@local/dsh-ue-tools|@local/dsh-ue-preset|@local/dsh-beautiful-talk') {
+if (($bundleNames -join '|') -cne '@local/dsh-search-index|@local/dsh-ue-tools|@local/dsh-oolong-preset|@local/dsh-workspace-mcp') {
     throw 'The shipped catalog must include all four OolongDSH bundles in installation order.'
 }
 $tokens = $null
@@ -70,7 +70,7 @@ function New-Fixture {
         $json = @'
 {
   "name":"fixture-profile", "private":true,
-  "dependencies":{"@local/unrelated":"1.2.3","unrelated":"2.0.0","@local/dsh-ue-tools":"file:D:/old-source","@local/dsh-beautiful-talk":"file:D:/old-beautiful-source"},
+  "dependencies":{"@local/unrelated":"1.2.3","unrelated":"2.0.0","@local/dsh-ue-tools":"file:D:/old-source","@local/dsh-oolong-preset":"file:D:/old-preset-source"},
   "devDependencies":{"other-dev":"3.4.5"},
   "unknown":{"empty":[],"one":["UNICODE_TEXT"],"many":[1,2,3],"nested":[[],["x"],[[1],[2,3]]],"null":null,"UpperCase":"A","lowerCase":"b"},
   "dsh":{"unknownDsh":[["nested"]],"profile":{"anotherKey":{"enabled":true},"bundles":BUNDLE_LIST}},
@@ -81,6 +81,7 @@ function New-Fixture {
     }
     Write-Utf8 (Join-Path $dir 'cordis.patch.yml') "# user-owned UNICODE_TEXT patch`n- id: user-row`n  config: {value: keep}`n"
     Write-Utf8 (Join-Path $dir 'cordis.yml') "# user-owned config`nplugins: []`n"
+    Write-Utf8 (Join-Path $dir 'workspace-mcp.settings.json') '{"version":1,"revision":0,"bindings":[],"unknown":"UNICODE_TEXT"}'
     Write-Utf8 (Join-Path $dir 'pnpm-lock.yaml') "original lock UNICODE_TEXT`n"
     Write-Utf8 (Join-Path $dir 'node_modules/.modules.yaml') "original modules`n"
     Write-Utf8 (Join-Path $dir 'node_modules/.pnpm-workspace-state-v1.json') '{"original":true}'
@@ -139,6 +140,17 @@ try {
     $env:OOLONG_TEST_CATALOG = $fixtureCatalog
     foreach ($bundle in $bundles) {
         Write-Utf8 (Join-Path $fixtureRepo ($bundle.path + '/package.json')) ('{"name":"' + $bundle.name + '","version":"0.1.1"}')
+    }
+    $builderScript = @'
+import fs from 'node:fs';
+import path from 'node:path';
+const kind = path.basename(process.argv[1]) === 'build-search-client.mjs' ? 'build-search' : 'build-mcp';
+const profile = process.env.OOLONG_TEST_PROFILE;
+fs.appendFileSync(process.env.OOLONG_TEST_LOG, JSON.stringify({kind,cwd:process.cwd(),backupCount:fs.existsSync(path.join(profile,'oolong-backups')) ? fs.readdirSync(path.join(profile,'oolong-backups')).length : 0}) + '\n', 'utf8');
+if (process.env.OOLONG_TEST_FAIL === kind) process.exit(40);
+'@
+    foreach ($scriptName in @('build-search-client.mjs','build-workspace-mcp-client.mjs')) {
+        Write-Utf8 (Join-Path $fixtureRepo ('scripts/' + $scriptName)) $builderScript
     }
     # Deliberately present a repository patch: installer must never copy it.
     Write-Utf8 (Join-Path $fixtureRepo 'profiles/arrays/cordis.patch.yml') 'BAD REPOSITORY OVERRIDE'
@@ -201,6 +213,7 @@ if (args[0] === 'pack') {
   fs.writeFileSync('package.json', JSON.stringify(doc,null,2)+'\n','utf8');
   for (const file of ['pnpm-lock.yaml','node_modules/.modules.yaml','node_modules/.pnpm-workspace-state-v1.json','node_modules/.pnpm/lock.yaml']) fs.writeFileSync(file, 'modified by synthetic pnpm', 'utf8');
   if (process.env.OOLONG_TEST_FAIL === 'patch') fs.writeFileSync('cordis.patch.yml','UNAUTHORIZED CHANGE','utf8');
+  if (process.env.OOLONG_TEST_FAIL === 'settings') fs.writeFileSync('workspace-mcp.settings.json','UNAUTHORIZED CHANGE','utf8');
   if (process.env.OOLONG_TEST_FAIL === 'add') process.exit(43);
 } else throw new Error('unexpected pnpm command');
 '@
@@ -259,11 +272,11 @@ if (args[0] === 'pack') {
     Invoke-Fixture 'pre-failure' -Fail -Match 'exit code 41'
     Assert ((Profile-Snapshot $dir) -ceq $before) 'Failed preflight must not write in target profile'
     Assert ($env:ELECTRON_RUN_AS_NODE -ceq 'original-value') 'Restore Electron environment even on preflight failure'
-    Assert (@(Commands).Count -eq 1) 'Failed preflight must never execute pnpm'
+    Assert ((@(Commands).kind -join '|') -eq 'build-search|build-mcp|source') 'Selected builders precede failed preflight; pnpm never runs'
     Passed 'Real preflight invocation fails closed and restores env'
     [Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null, 'Process')
 
-    foreach ($shape in @('[]', '["@official/one"]', '["@official/base","@local/unrelated","@local/dsh-ue-tools","@local/dsh-beautiful-talk"]', '["@local/dsh-beautiful-talk","@local/dsh-ue-preset","@local/dsh-ue-tools","@local/dsh-search-index","@local/dsh-beautiful-talk"]')) {
+    foreach ($shape in @('[]', '["@official/one"]', '["@official/base","@local/unrelated","@local/dsh-ue-tools","@local/dsh-oolong-preset"]', '["@local/dsh-oolong-preset","@local/dsh-ue-tools","@local/dsh-search-index","@local/dsh-oolong-preset"]')) {
         $name = 'arrays-' + $passed
         $dir = New-Fixture $name -Bundles $shape
         $original = Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json
@@ -284,8 +297,9 @@ if (args[0] === 'pack') {
         Assert (Test-Path -LiteralPath (Join-Path $dir 'node_modules/.pnpm/unrelated/sentinel.txt')) 'Never remove virtual store'
         Assert (Test-Path -LiteralPath (Join-Path $dir 'node_modules/@local/unrelated/sentinel.txt')) 'Never remove all @local'
         $cmds = @(Commands)
-        Assert ($cmds[0].backupCount -eq 0 -and $cmds[0].artifactCount -eq 0) 'Source preflight precedes profile backup/artifact writes'
-        $expectedKinds = @('source') + @($bundles | ForEach-Object { 'pack' }) + @('add', 'post')
+        $sourceCommand = $cmds | Where-Object { $_.kind -eq 'source' } | Select-Object -First 1
+        Assert ($sourceCommand.backupCount -eq 0 -and $sourceCommand.artifactCount -eq 0) 'Source preflight precedes profile backup/artifact writes'
+        $expectedKinds = @('build-search', 'build-mcp', 'source') + @($bundles | ForEach-Object { 'pack' }) + @('add', 'post')
         Assert (($cmds.kind -join '|') -eq ($expectedKinds -join '|')) 'Correct source preflight/backup/pack/add/post order'
         $packs = @($cmds | Where-Object { $_.kind -eq 'pack' })
         Assert ($packs.Count -eq $bundles.Count) 'Exactly one pack for each catalogued bundle'
@@ -309,6 +323,7 @@ if (args[0] === 'pack') {
         Assert (-not ($bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191)) 'UTF8 output is BOM-free'
         $backups = @(Get-ChildItem -LiteralPath (Join-Path $dir 'oolong-backups') -Directory)
         Assert ($backups.Count -eq 1) 'Unique backup exists'
+        Assert ((Read-Utf8 (Join-Path $backups[0].FullName 'workspace-mcp.settings.json')) -ceq (Read-Utf8 (Join-Path $dir 'workspace-mcp.settings.json'))) 'Machine-local MCP settings backed up without mutation'
         Assert ((Read-Utf8 (Join-Path $backups[0].FullName 'node_modules/.modules.yaml')) -ceq "original modules`n") 'Modules metadata backed up'
         Assert (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'node_modules/.pnpm-workspace-state-v1.json')) 'Workspace metadata backed up'
         Assert (-not (Test-Path -LiteralPath (Join-Path $fixtureNode 'resources/app.asar/dsh'))) 'Synthetic test does not need ordinary PS to inspect asar'
@@ -381,14 +396,15 @@ if (args[0] === 'pack') {
     $dir = New-Fixture 'new-manifest' -NoManifest
     Invoke-Fixture 'new-manifest'
     $cmds = @(Commands)
-    Assert (-not $cmds[0].manifestExists -and $cmds[-1].manifestExists) 'Source preflight succeeds before creating new manifest'
+    $sourceCommand = $cmds | Where-Object { $_.kind -eq 'source' } | Select-Object -First 1
+    Assert (-not $sourceCommand.manifestExists -and $cmds[-1].manifestExists) 'Source preflight succeeds before creating new manifest'
     $doc = Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json
     Assert ((@($doc.dsh.profile.bundles) -join '|') -ceq ($bundleNames -join '|')) 'New manifest contains precisely all catalogued selections in order'
     Passed 'Source preflight before first manifest creation'
 
-    foreach ($failure in @('pack', 'add', 'post', 'preserve', 'dependency', 'tarball', 'patch')) {
+    foreach ($failure in @('pack', 'add', 'post', 'preserve', 'dependency', 'tarball', 'patch', 'settings')) {
         $dir = New-Fixture ('fail-' + $failure)
-        $paths = @('package.json','cordis.patch.yml','cordis.yml','pnpm-lock.yaml','node_modules/.modules.yaml','node_modules/.pnpm-workspace-state-v1.json','node_modules/.pnpm/lock.yaml')
+        $paths = @('package.json','cordis.patch.yml','cordis.yml','workspace-mcp.settings.json','pnpm-lock.yaml','node_modules/.modules.yaml','node_modules/.pnpm-workspace-state-v1.json','node_modules/.pnpm/lock.yaml')
         $hashes = @{}
         foreach ($file in $paths) { $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $dir $file) -Algorithm SHA256).Hash }
         $env:OOLONG_TEST_FAIL = $failure
@@ -452,21 +468,55 @@ if (args[0] === 'pack') {
     # selected update or cause its existing dependency to be replaced.
     $dir = New-Fixture 'selected-update'
     $before = Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json
-    $selectedNames = @('@local/dsh-search-index', '@local/dsh-ue-preset')
+    $selectedNames = @('@local/dsh-search-index', '@local/dsh-oolong-preset')
     $env:OOLONG_TEST_SELECTED = $selectedNames -join ','
-    $unfinished = [System.IO.Path]::GetFullPath((Join-Path $fixtureRepo 'bundles/beautiful-talk'))
-    Assert ($unfinished -eq ($fixtureRepo + '\bundles\beautiful-talk')) 'Verify exact temporary unfinished bundle target'
-    Remove-Item -LiteralPath $unfinished -Recurse -Force
-    Invoke-Fixture 'selected-update' -Selected $selectedNames
-    $after = Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json
-    Assert ($after.dependencies.'@local/dsh-ue-tools' -ceq $before.dependencies.'@local/dsh-ue-tools') 'Unselected core dependency must not change'
-    Assert ($after.dependencies.'@local/dsh-beautiful-talk' -ceq $before.dependencies.'@local/dsh-beautiful-talk') 'Parallel dependency must not change'
-    $commands = @(Commands)
-    Assert (@($commands | Where-Object { $_.kind -eq 'pack' }).Count -eq 2) 'Only selected bundles must be packed'
-    $pre = $commands | Where-Object { $_.kind -eq 'source' } | Select-Object -First 1
-    Assert ($pre.args -ccontains '--source-packages=@local/dsh-search-index,@local/dsh-ue-preset') 'Preflight must use exactly the selected source snapshots'
-    Assert ($after.dsh.profile.bundles -cnotcontains '@local/dsh-beautiful-talk') 'Unselected bundle must not be enabled'
+    # Simulate unfinished parallel work by removing ONLY this scenario's bundle
+    # copy from the temporary repository; the shared catalog stays intact.
+    $unfinished = [System.IO.Path]::GetFullPath((Join-Path $fixtureRepo 'bundles/ue-tools'))
+    Assert ($unfinished -eq ($fixtureRepo + '\bundles\ue-tools')) 'Verify exact temporary unfinished bundle target'
+    $stashed = Join-Path $root 'stashed-ue-tools'
+    Move-Item -LiteralPath $unfinished -Destination $stashed
+    try {
+        Invoke-Fixture 'selected-update' -Selected $selectedNames
+        $after = Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json
+        Assert ($after.dependencies.'@local/dsh-ue-tools' -ceq $before.dependencies.'@local/dsh-ue-tools') 'Unfinished unselected bundle must not change'
+        $commands = @(Commands)
+        Assert (@($commands | Where-Object { $_.kind -eq 'pack' }).Count -eq 2) 'Only selected bundles must be packed'
+        Assert (@($commands | Where-Object { $_.kind -eq 'build-search' }).Count -eq 1 -and @($commands | Where-Object { $_.kind -eq 'build-mcp' }).Count -eq 0) 'Selected search update must not build the unselected workspace MCP client'
+        $pre = $commands | Where-Object { $_.kind -eq 'source' } | Select-Object -First 1
+        Assert ($pre.args -ccontains '--source-packages=@local/dsh-search-index,@local/dsh-oolong-preset') 'Preflight must use exactly the selected source snapshots'
+        Assert ($after.dsh.profile.bundles -cnotcontains '@local/dsh-ue-tools') 'Unselected bundle must not be enabled'
+    }
+    finally { Move-Item -LiteralPath $stashed -Destination $unfinished }
     Passed 'Selective update preserves unrelated dependencies and unfinished parallel catalog entries'
+
+    $dir = New-Fixture 'workspace-mcp-only' -Bundles '["@local/dsh-search-index","@local/dsh-ue-tools","@local/dsh-oolong-preset"]'
+    $before = Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json
+    $settingsBefore = Read-Utf8 (Join-Path $dir 'workspace-mcp.settings.json')
+    $env:OOLONG_TEST_SELECTED = '@local/dsh-workspace-mcp'
+    $env:OOLONG_TEST_FAIL = 'build-search'
+    Invoke-Fixture 'workspace-mcp-only' -Selected @('@local/dsh-workspace-mcp')
+    $after = Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json
+    Assert ($after.dependencies.'@local/dsh-ue-tools' -ceq $before.dependencies.'@local/dsh-ue-tools' -and $after.dependencies.'@local/dsh-oolong-preset' -ceq $before.dependencies.'@local/dsh-oolong-preset') 'Workspace MCP-only update preserves installed UE dependency specs'
+    Assert ((@($after.dsh.profile.bundles) -join '|') -ceq ((@($before.dsh.profile.bundles) + @('@local/dsh-workspace-mcp')) -join '|')) 'Workspace MCP appends without changing the three existing bundle declarations'
+    Assert ((Read-Utf8 (Join-Path $dir 'workspace-mcp.settings.json')) -ceq $settingsBefore) 'Workspace MCP-only update preserves owner settings bytes'
+    $commands = @(Commands)
+    Assert (($commands.kind -join '|') -ceq 'build-mcp|source|pack|add|post') 'Workspace MCP-only selection never invokes search builder or packs the three old bundles'
+    foreach ($phase in @('source','post')) {
+        $diagnosis = $commands | Where-Object { $_.kind -eq $phase } | Select-Object -First 1
+        Assert ($diagnosis.args -ccontains '--selected-packages=@local/dsh-workspace-mcp') 'Both real runtime phases require exactly the selected package'
+    }
+    Assert (($commands | Where-Object { $_.kind -eq 'source' } | Select-Object -First 1).args -ccontains '--source-packages=@local/dsh-workspace-mcp') 'Only workspace MCP source is injected in narrow preflight'
+    Passed 'Workspace MCP-only selected builder, pack, activation and configuration preservation'
+
+    $dir = New-Fixture 'mcp-builder-failure'
+    $before = Profile-Snapshot $dir
+    $env:OOLONG_TEST_SELECTED = '@local/dsh-workspace-mcp'
+    $env:OOLONG_TEST_FAIL = 'build-mcp'
+    Invoke-Fixture 'mcp-builder-failure' -Selected @('@local/dsh-workspace-mcp') -Fail -Match 'exit code 40'
+    Assert ((Profile-Snapshot $dir) -ceq $before) 'Selected builder failure stops before any profile writes'
+    Assert ((@(Commands).kind -join '|') -ceq 'build-mcp') 'Selected builder failure runs no diagnostic, pack or add'
+    Passed 'Workspace MCP builder failure fails closed before preflight and installation'
 
     $dir = New-Fixture 'bad-selection'
     $beforeSelection = Profile-Snapshot $dir

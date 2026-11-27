@@ -20,7 +20,11 @@ try{
   const {applyEfficiency}=await import(pathToFileURL(path.join(packageRoot,'lib/efficiency.js')).href);
   const sections=[];ctx=new Context();ctx.provide('systemPrompt',{section:entry=>{sections.push(entry);},getSectionOrder:()=>1,tools(){}});
   ctx.provide('workingDirectory',{ensure:async()=>home});
-  await ctx.plugin(ToolRuntime);await ctx.plugin(LocalFileSystem);await ctx.plugin(LocalSpillStore,{root:path.join(home,'spill'),cleanupPeriodDays:0});
+  await ctx.plugin(ToolRuntime);
+  // DSH 0.2.2-rc.5 moved execution behind a selected executor; the runtime alone
+  // refuses to dispatch tools. Mount the shipped native executor.
+  await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'));
+  await ctx.plugin(LocalFileSystem);await ctx.plugin(LocalSpillStore,{root:path.join(home,'spill'),cleanupPeriodDays:0});
   applyLogEvidenceTool(ctx);applyEfficiency(ctx);
   const file=path.join(home,'ProjectH.log');
   const source=['opening header',

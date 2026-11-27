@@ -15,16 +15,24 @@ const record=value=>value!==null && typeof value==='object' && !Array.isArray(va
   && [Object.prototype,null].includes(Object.getPrototypeOf(value));
 const declaresGate=inject=>Array.isArray(inject) ? inject.includes(GATE)
   : record(inject) && Object.hasOwn(inject,GATE);
+// A Fiber is a class instance carrying a Loader entry and its runtime; a raw
+// plugin config is a plain record and has neither.
+const isFiber=value=>value!==null && typeof value==='object' && 'entry' in value && 'runtime' in value;
 
 /**
  * Host-plane gate for the FIRST activation of the shipped standard preset.
  * Add `inject: [oolongPresetTransform]` to the top-level preset-standard row;
  * adding it to config would not establish the Loader dependency barrier.
  *
- * Verified against DSH 0.2.1-rc.3 (Cordis 4.0.5 / Loader 1.0.6):
- * - Fiber._resolveConfig dispatches internal/config with the Fiber as `this`.
- * - A synchronous listener receives (rawConfig, next), calls next() WITHOUT
- *   arguments, and returns a whole config, not an effect/disposer/Promise.
+ * Verified against two DSH lines:
+ * - 0.2.1-rc.3 (Cordis 4.0.5 / Loader 1.0.6): Fiber._resolveConfig dispatches
+ *   internal/config with the Fiber as `this` and the candidate as the first
+ *   argument.
+ * - 0.2.2-rc.5 (Cordis 4.1.0 / Loader 1.1.0): Fiber.resolveConfig dispatches
+ *   internal/config with the Fiber as the first argument and no `this` binding.
+ * Both dispatch a synchronous waterfall whose listener receives (fiber-or-raw,
+ * next), calls next() WITHOUT arguments, and returns a whole config rather than
+ * an effect/disposer/Promise.
  * - The Loader's inner listener preserves expressions for EntryGroup plugins,
  *   including AgentPreset, so disabled/!!js child options stay unevaluated.
  *
@@ -44,15 +52,21 @@ export default class OolongPresetTransform extends Service {
     // lexically, rather than accessing a private field on that proxy receiver.
     // Read this snapshot only after the Host Loader settles.
     Object.defineProperty(this,'status',{enumerable:true,get:()=>this.#status});
-    const mismatch=[
-      [cordisPackage,'4.0.5'],
-      [loaderPackage,'1.0.6'],
-      [presetPackage,'0.2.1-rc.3'],
-    ].filter(([pkg,version])=>pkg.version!==version);
+    // Allow-listed lines: DSH 0.2.1-rc.3 (Cordis 4.0.5 / Loader 1.0.6 / preset 0.2.1-rc.*)
+    // and DSH 0.2.2-rc.5 (Cordis 4.1.0 / Loader 1.1.0 / preset 0.2.2-rc.*).
+    // Anything else is blocked (fail-open); the structural checks below still apply.
+    const allowed=[
+      [cordisPackage,['4.0.5','4.1.0']],
+      [loaderPackage,['1.0.6','1.1.0']],
+      [presetPackage,['0.2.1-rc.','0.2.2-rc.']],
+    ];
+    const matches=(version,list)=>list.some(v=>v.endsWith('.')?String(version).startsWith(v):version===v);
+    const mismatch=allowed.filter(([pkg,list])=>!matches(pkg.version,list));
     if(mismatch.length){
-      this.#blockedReason='Unsupported runtime: '+mismatch.map(([pkg,version])=>
-        `${pkg.name}@${pkg.version}; expected ${version}`).join(', ');
-    }else if(typeof Fiber?.prototype?._resolveConfig!=='function'
+      this.#blockedReason='Unsupported runtime: '+mismatch.map(([pkg,list])=>
+        `${pkg.name}@${pkg.version}; expected ${list.map(v=>v.endsWith('.')?v+'*':v).join(' | ')}`).join(', ');
+    }else if(!(typeof Fiber?.prototype?._resolveConfig==='function'
+      || typeof Fiber?.prototype?.resolveConfig==='function')
       || typeof EventsService?.prototype?.waterfall!=='function'
       || typeof ctx.loader?.entries!=='function'
       || typeof AgentPreset!=='function'
@@ -70,19 +84,25 @@ export default class OolongPresetTransform extends Service {
     }
 
     const service=this;
-    ctx.on('internal/config',function(rawConfig,next){
+    ctx.on('internal/config',function(first,next){
+      // Cordis 4.0.x dispatches (rawConfig, next) with the Fiber as `this`;
+      // 4.1.x dispatches (fiber, next) with no `this` binding. Take the Fiber
+      // from whichever position the running line uses and keep the raw
+      // candidate only for the shape guard below.
+      const fiber=isFiber(this)?this:isFiber(first)?first:undefined;
+      const rawConfig=fiber===this?first:fiber?.entry?.options?.config;
       // Cordis owns the continuation: never pass a replacement argument or
       // swallow a real Loader/other-listener error. Transform its final value.
       const config=next();
-      const entry=this?.entry;
-      if(!entry || this.parent?.fiber?.entry===entry)return config;
+      const entry=fiber?.entry;
+      if(!fiber || !entry || fiber.parent?.fiber?.entry===entry)return config;
       if(entry.options?.id!==ENTRY)return config;
       if(service.#blockedReason){service.#report(false,service.#blockedReason);return config;}
-      if(entry.options.name!==PRESET_MODULE || this.runtime?.callback!==AgentPreset){
+      if(entry.options.name!==PRESET_MODULE || fiber.runtime?.callback!==AgentPreset){
         service.#report(false,`Baseline module mismatch for ${ENTRY}: expected ${PRESET_MODULE}`);
         return config;
       }
-      if(!declaresGate(entry.options.inject) || !record(this.inject) || !Object.hasOwn(this.inject,GATE)){
+      if(!declaresGate(entry.options.inject) || !record(fiber.inject) || !Object.hasOwn(fiber.inject,GATE)){
         service.#report(false,`Missing top-level ${ENTRY}.inject: [${GATE}]; initial ordering is not guaranteed`);
         return config;
       }
@@ -143,7 +163,9 @@ export default class OolongPresetTransform extends Service {
     const entry=entries[0];
     // A correctly gated fiber may already have been imported, but its state is
     // still 0 (pending dependencies). Never retrofit an activating/loaded one.
-    if(entry.fiber && (entry.fiber.state!==0 || entry.fiber.config!==undefined)){
+    // Do not treat a defined `config` as evidence of activation: Cordis 4.1.x
+    // stores the raw plugin input on the fiber at creation, before activation.
+    if(entry.fiber && (entry.fiber.state!==0 || entry.fiber.inertia!==undefined)){
       this.#blockedReason=`${ENTRY} was already activating or loaded before ${GATE}; reload the Host with the top-level gate, not the preset`;
       this.#report(false,this.#blockedReason);
     }else if(!declaresGate(entry.options.inject)){

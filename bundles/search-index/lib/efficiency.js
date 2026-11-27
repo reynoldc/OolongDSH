@@ -4,7 +4,7 @@
  * configuration, compaction thresholds, or approval/build policies change here.
  */
 
-const SCOPED_TOOLS = ['glob', 'grep', 'search_index', 'log_evidence'];
+const SCOPED_TOOLS = ['glob', 'grep', 'search_index', 'log_evidence', 'symbol_query'];
 
 const GUIDANCE = `Efficient execution; all existing policies still apply:
 - Review, permissions, human approval, filesystem approvals, plan mode, Story-lite and new-file scope consent stay unchanged. Follow skill-required docs before code. Build rules stay unchanged: no new server or UE build by default.
@@ -17,6 +17,13 @@ const GUIDANCE = `Efficient execution; all existing policies still apply:
 
 const LOG_GUIDANCE = `
 - Use log_evidence with fixed timestamp/object selectors; inspect missing-timestamp and unmatched counts. Samples are not negative proof: retrieve the full report when needed. Do not repeatedly dump large raw log outputs.`;
+
+const SYMBOL_GUIDANCE = `
+C++/Unreal source retrieval (when symbol_query is available):
+- To locate a class/struct/enum in an unknown file, use symbol_query action=find first, not project-wide grep. For bases, derived classes, interface implementers, member declarations, override candidates or reflection tags, query the corresponding action/filter first; disambiguate same-name targets by qname/file.
+- Read the returned file:line before analysis or edits: results are syntactic candidates, not compiler-verified. Read a known file directly; use grep for function bodies, call sites, strings, logs and content outside index coverage. Do not repeat queries for an already located, unchanged target.
+- On disabled/not-ready, explain and fall back to glob/grep; never start symbol_index action=build without the user's request. Missing, unresolved or ambiguous results allow scoped fallback; no match is negative evidence only for the indexed directories, not the whole project.
+- stale/updating snapshots can locate candidates, but verify current source before claiming facts; do not wait for an update or run a status check before every task.`;
 
 /**
  * Register exactly one owned prompt section; the prompt registry owns duplicate
@@ -31,7 +38,8 @@ export function applyEfficiency(ctx) {
     order: ctx.systemPrompt.getSectionOrder('TOOL_GLOB'),
     text: ({ scope }) => {
       if (!SCOPED_TOOLS.some(name => ctx.tools.get(name, scope) !== undefined)) return '';
-      return GUIDANCE + (ctx.tools.get('log_evidence', scope) === undefined ? '' : LOG_GUIDANCE);
+      return GUIDANCE + (ctx.tools.get('log_evidence', scope) === undefined ? '' : LOG_GUIDANCE)
+        + (ctx.tools.get('symbol_query', scope) === undefined ? '' : SYMBOL_GUIDANCE);
     },
   });
 }

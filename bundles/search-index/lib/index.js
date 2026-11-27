@@ -24,17 +24,20 @@ import { applyGrepTool, BINARY_EXTENSIONS } from './grep.js';
 import { applySearchIndexTool } from './tool.js';
 import {applyLogEvidenceTool} from './log-evidence.js';
 import {applyEfficiency} from './efficiency.js';
+import {applySymbolTools} from './symbols/tool.js';
 
 export const name = 'search-index';
 
 /** Services required before this plugin can activate. */
 export const inject = ['tools', 'systemPrompt', 'workingDirectory', 'subprocess', 'searchIndex', 'fs'];
+// `symbolIndex` is deliberately NOT in `inject`: it is optional (see applySymbolTools above).
 
 /** Cordis requires a Schemastery schema, not the tool-parameter DSL. */
 const Config = z.object({
   glob: z.boolean().default(true),
   grep: z.boolean().default(true),
   management: z.boolean().default(true),
+  symbols: z.boolean().default(true),
   globMaxResults: z.number().step(1).min(1).default(100),
   grepMaxMatches: z.number().step(1).min(1).default(250),
   grepMaxLineBytes: z.number().step(1).min(1).default(2000),
@@ -66,6 +69,9 @@ export async function apply(ctx, config) {
   if (config.glob !== false) await applyGlobTool(ctx, caps);
   if (config.grep !== false) await applyGrepTool(ctx, caps);
   if (config.management !== false) await applySearchIndexTool(ctx);
+  // Source symbol tools ride with the management group. They are skipped (not failed) when
+  // the Host has no symbolIndex service, so an older patch keeps working unchanged.
+  if (config.management !== false && config.symbols !== false && ctx.get('symbolIndex') !== undefined) await applySymbolTools(ctx);
   // The disabled bare Host row only publishes the settings UI. New tools and
   // guidance belong to standard/UE scopes, never a competing global catalog.
   if (config.glob !== false || config.grep !== false || config.management !== false) {
