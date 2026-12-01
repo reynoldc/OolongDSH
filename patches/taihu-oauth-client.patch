@@ -1,0 +1,360 @@
+diff --git a/lib/client.js b/lib/client.js
+index 27f072f..af8f5a4 100644
+--- a/lib/client.js
++++ b/lib/client.js
+@@ -125,6 +125,7 @@ window.__ModuleLoader__.load({
+           writable: snap.writable,
+           mode: value.mode === 'remote' ? 'remote' : 'local',
+           publicBaseUrl: typeof value.publicBaseUrl === 'string' ? value.publicBaseUrl : '',
++          patToken: typeof value.patToken === 'string' ? value.patToken : '',
+         });
+         var stored = Array.isArray(value.mcpServers) ? value.mcpServers : [];
+         var previous = {};
+@@ -138,6 +139,8 @@ window.__ModuleLoader__.load({
+             url: s.url || '',
+             serverName: s.serverName || '',
+             enabled: s.enabled !== false,
++            authMode: s.authMode === 'pat' ? 'pat' : 'taihu',
++            token: typeof s.token === 'string' ? s.token : '',
+             connected: !!(prev && prev.connected),
+             needsReauth: !!(prev && prev.needsReauth),
+             expiresAt: prev ? prev.expiresAt : null,
+@@ -172,6 +175,9 @@ window.__ModuleLoader__.load({
+             url: it.url || '',
+             serverName: it.serverName || '',
+             enabled: it.enabled !== false,
++            // 认证方式与令牌以配置为准（host status 也带 authMode；token 只在配置里）
++            authMode: it.authMode === 'pat' ? 'pat' : (p.authMode || 'taihu'),
++            token: typeof p.token === 'string' ? p.token : '',
+             connected: !!it.connected,
+             needsReauth: !!it.needsReauth,
+             expiresAt: it.expiresAt || null,
+@@ -288,9 +294,19 @@ window.__ModuleLoader__.load({
+         });
+       }
+ 
+-      // 数组 patch：把当前 servers（除去动态状态）作为对象数组写回
++      // 数组 patch：把当前 servers（除去动态状态）作为对象数组写回。
++      // authMode / token 必须一并写回，否则只改一个字段会把手动令牌模式抹掉。
++      function toStorableItem(s) {
++        return {
++          url: s.url,
++          serverName: s.serverName,
++          enabled: s.enabled !== false,
++          authMode: s.authMode === 'pat' ? 'pat' : 'taihu',
++          token: typeof s.token === 'string' ? s.token : '',
++        };
++      }
+       function toStorable(list) {
+-        return list.map(function (s) { return { url: s.url, serverName: s.serverName, enabled: s.enabled !== false }; });
++        return list.map(toStorableItem);
+       }
+       function setServers(storable) {
+         // 0.1.7 起 set/mutate 返回 boolean：false = 主机拒绝（revision 冲突、字段非 volatile、
+@@ -310,26 +326,26 @@ window.__ModuleLoader__.load({
+           return ok;
+         });
+       }
+-      function addServer(url, serverName, enabled) {
++      function addServer(url, serverName, enabled, authMode, token) {
+         var storable = toStorable(state.servers);
+-        storable.push({ url: url, serverName: serverName, enabled: enabled !== false });
++        storable.push({
++          url: url,
++          serverName: serverName,
++          enabled: enabled !== false,
++          authMode: authMode === 'pat' ? 'pat' : 'taihu',
++          token: typeof token === 'string' ? token.trim() : '',
++        });
+         return setServers(storable);
+       }
+       function updateServer(id, patch) {
+         var storable = state.servers.map(function (s) {
+-          if (s.id !== id) return { url: s.url, serverName: s.serverName, enabled: s.enabled };
+-          return {
+-            url: patch.url !== void 0 ? patch.url : s.url,
+-            serverName: patch.serverName !== void 0 ? patch.serverName : s.serverName,
+-            enabled: patch.enabled !== void 0 ? patch.enabled : s.enabled,
+-          };
++          var merged = s.id === id ? Object.assign({}, s, patch) : s;
++          return toStorableItem(merged);
+         });
+         return setServers(storable);
+       }
+       function removeServer(id) {
+-        var storable = state.servers.filter(function (s) { return s.id !== id; }).map(function (s) {
+-          return { url: s.url, serverName: s.serverName, enabled: s.enabled };
+-        });
++        var storable = state.servers.filter(function (s) { return s.id !== id; }).map(toStorableItem);
+         return setServers(storable);
+       }
+ 
+@@ -362,6 +378,12 @@ window.__ModuleLoader__.load({
+         if (value === state.publicBaseUrl) return Promise.resolve(true);
+         return setField('publicBaseUrl', value, '公网入口地址');
+       }
++      /** 全局默认令牌（所有「手动令牌」服务器共用；每台也可单独覆盖）。 */
++      function setPatToken(next) {
++        var value = String(next || '').trim();
++        if (value === state.patToken) return Promise.resolve(true);
++        return setField('patToken', value, '默认令牌');
++      }
+ 
+       // 关键修复：原代码用 Set 装 listeners 但 publish 用 [i] 遍历（永远不工作）；
+       // 后续又把 subscribe 注册的 listener 写到独立的 listenersArr，与 publish 通知的
+@@ -387,6 +409,7 @@ window.__ModuleLoader__.load({
+           remove: removeServer,
+           setMode: setMode,
+           setPublicBaseUrl: setPublicBaseUrl,
++          setPatToken: setPatToken,
+         },
+         start: function () { refreshScope(); refreshStatus(); },
+         dispose: function () {
+@@ -621,6 +644,67 @@ window.__ModuleLoader__.load({
+       });
+     }
+ 
++    /**
++     * 手动令牌（PAT）输入。密码型输入框，失焦提交：只有真正改过才写回配置，
++     * 避免每次渲染都把整串令牌重写一遍配置（会触发 host 侧无谓的重挂载）。
++     */
++    function TokenField(props) {
++      var draft = react.useState(props.value || '');
++      var value = draft[0]; var setValue = draft[1];
++      react.useEffect(function () { setValue(props.value || ''); }, [props.value]);
++      var dirty = (value || '') !== (props.value || '');
++
++      return jsxRuntime.jsxs('div', {
++        className: 'dsh-taihu-field',
++        children: [
++          jsxRuntime.jsx('span', { className: 'dsh-taihu-field-label', children: props.label }),
++          jsxRuntime.jsx(primitives.Input, {
++            className: 'dsh-taihu-field-control',
++            type: 'password',
++            value: value,
++            disabled: props.disabled,
++            placeholder: props.placeholder,
++            spellCheck: false,
++            autoComplete: 'off',
++            onChange: function (e) { setValue(e.target.value); },
++            onBlur: function () { if (dirty) props.onCommit(String(value || '').trim()); },
++          }),
++          dirty
++            ? jsxRuntime.jsx('span', { className: 'dsh-taihu-message', children: props.hintText })
++            : null,
++        ],
++      });
++    }
++
++    /** 全局默认令牌：所有「手动令牌」服务器共用，省得每台重复粘贴。 */
++    function DefaultTokenBlock(props) {
++      var t = props.t;
++      var patServers = (props.servers || []).filter(function (s) { return s.authMode === 'pat'; });
++      return jsxRuntime.jsxs('div', {
++        className: 'dsh-taihu-mode',
++        children: [
++          jsxRuntime.jsxs('div', {
++            className: 'dsh-taihu-mode-head',
++            children: [
++              jsxRuntime.jsx('span', { className: 'dsh-taihu-field-label', children: t('defaultTokenLabel') }),
++            ],
++          }),
++          jsxRuntime.jsx(TokenField, {
++            label: t('tokenLabel'),
++            value: props.value || '',
++            disabled: !props.writable,
++            placeholder: 'tai_pat_...',
++            hintText: t('clickOutsideToSave'),
++            onCommit: function (next) { props.setPatToken(next); },
++          }),
++          jsxRuntime.jsx('p', { className: 'dsh-taihu-sub', children: t('defaultTokenHint') }),
++          patServers.length === 0
++            ? jsxRuntime.jsx('p', { className: 'dsh-taihu-sub', children: t('noPatServerHint') })
++            : null,
++        ],
++      });
++    }
++
+     /** 授权模式选择（local / remote）+ remote 公网回调预览。 */
+     function AuthModeBlock(props) {
+       var t = props.t;
+@@ -707,6 +791,7 @@ window.__ModuleLoader__.load({
+       var dirty = urlValue !== server.url || nameValue !== server.serverName;
+       var locked = busy || !writable;
+       var tag = statusTag(server.connected, server.needsReauth, busy, server.error);
++      var isPat = server.authMode === 'pat';
+ 
+       function commit() {
+         if (!urlOk || !nameOk || !dirty) return;
+@@ -799,6 +884,47 @@ window.__ModuleLoader__.load({
+             ],
+           }),
+ 
++          // 认证方式：太湖授权（OAuth）/ 手动令牌（PAT）。
++          // 切到 PAT 时卡片里出现令牌输入框；切回 taihu 时把已存的令牌清掉，避免残留凭据。
++          jsxRuntime.jsxs('div', {
++            className: 'dsh-taihu-mode',
++            children: [
++              jsxRuntime.jsxs('div', {
++                className: 'dsh-taihu-mode-head',
++                children: [
++                  jsxRuntime.jsx('span', { className: 'dsh-taihu-field-label', children: t('authModeLabel') }),
++                  jsxRuntime.jsx(primitives.SegmentedControl, {
++                    id: 'taihu-server-auth-' + server.id,
++                    value: isPat ? 'pat' : 'taihu',
++                    label: t('authModeLabel'),
++                    disabled: locked,
++                    options: [
++                      { value: 'taihu', label: t('authModeTaihu'), title: t('authModeTaihuHint') },
++                      { value: 'pat', label: t('authModePat'), title: t('authModePatHint') },
++                    ],
++                    onChange: function (next) {
++                      if (next === (isPat ? 'pat' : 'taihu')) return;
++                      update(server.id, next === 'pat' ? { authMode: 'pat' } : { authMode: 'taihu', token: '' });
++                    },
++                  }),
++                ],
++              }),
++              isPat
++                ? jsxRuntime.jsx(TokenField, {
++                    label: t('tokenLabel'),
++                    value: server.token || '',
++                    disabled: locked,
++                    placeholder: t('tokenPlaceholder'),
++                    hintText: t('clickOutsideToSave'),
++                    onCommit: function (next) { update(server.id, { token: next }); },
++                  })
++                : jsxRuntime.jsx('p', { className: 'dsh-taihu-sub', children: t('authModeTaihuHint') }),
++              isPat
++                ? jsxRuntime.jsx('p', { className: 'dsh-taihu-sub', children: t('authModePatHint') })
++                : null,
++            ],
++          }),
++
+           dirty
+             ? jsxRuntime.jsx('p', {
+                 className: 'dsh-taihu-message ' + (urlOk && nameOk ? '' : 'dsh-taihu-message-error'),
+@@ -867,6 +993,10 @@ window.__ModuleLoader__.load({
+       var nameValue = nameDraft[0]; var setNameValue = nameDraft[1];
+       var enabledDraft = react.useState(true);
+       var enabledValue = enabledDraft[0]; var setEnabledValue = enabledDraft[1];
++      var authDraft = react.useState('taihu');
++      var authValue = authDraft[0]; var setAuthValue = authDraft[1];
++      var tokenDraft = react.useState('');
++      var tokenValue = tokenDraft[0]; var setTokenValue = tokenDraft[1];
+ 
+       var urlOk = isValidUrl(urlValue);
+       var nameOk = isValidServerName(nameValue);
+@@ -874,8 +1004,9 @@ window.__ModuleLoader__.load({
+ 
+       function submit() {
+         if (!canSubmit) return;
+-        add(urlValue, nameValue, enabledValue);
++        add(urlValue, nameValue, enabledValue, authValue, authValue === 'pat' ? tokenValue : '');
+         setUrlValue(''); setNameValue(''); setEnabledValue(true);
++        setAuthValue('taihu'); setTokenValue('');
+       }
+ 
+       return jsxRuntime.jsxs('div', {
+@@ -907,6 +1038,42 @@ window.__ModuleLoader__.load({
+               }),
+             ],
+           }),
++          jsxRuntime.jsxs('div', {
++            className: 'dsh-taihu-mode',
++            children: [
++              jsxRuntime.jsxs('div', {
++                className: 'dsh-taihu-mode-head',
++                children: [
++                  jsxRuntime.jsx('span', { className: 'dsh-taihu-field-label', children: t('authModeLabel') }),
++                  jsxRuntime.jsx(primitives.SegmentedControl, {
++                    id: 'taihu-add-auth-mode',
++                    value: authValue,
++                    label: t('authModeLabel'),
++                    disabled: !writable,
++                    options: [
++                      { value: 'taihu', label: t('authModeTaihu'), title: t('authModeTaihuHint') },
++                      { value: 'pat', label: t('authModePat'), title: t('authModePatHint') },
++                    ],
++                    onChange: setAuthValue,
++                  }),
++                ],
++              }),
++              authValue === 'pat'
++                ? jsxRuntime.jsx(TokenField, {
++                    label: t('tokenLabel'),
++                    value: tokenValue,
++                    disabled: !writable,
++                    placeholder: t('tokenPlaceholder'),
++                    hintText: t('tokenAddedHint'),
++                    onCommit: function (next) { setTokenValue(next); },
++                  })
++                : null,
++              jsxRuntime.jsx('p', {
++                className: 'dsh-taihu-sub',
++                children: authValue === 'pat' ? t('authModePatHint') : t('authModeTaihuHint'),
++              }),
++            ],
++          }),
+           jsxRuntime.jsxs('div', {
+             className: 'dsh-taihu-add-actions',
+             children: [
+@@ -939,6 +1106,7 @@ window.__ModuleLoader__.load({
+       var refresh = props.refresh;
+       var setMode = props.setMode;
+       var setPublicBaseUrl = props.setPublicBaseUrl;
++      var setPatToken = props.setPatToken;
+       var t = props.t;
+       var state = useTaihu(function (s) { return s; });
+       React.useEffect(function () { refresh(); }, []);
+@@ -973,6 +1141,14 @@ window.__ModuleLoader__.load({
+             t: t, add: add, writable: state.writable,
+           }),
+ 
++          jsxRuntime.jsx(DefaultTokenBlock, {
++            t: t,
++            value: state.patToken,
++            servers: state.servers,
++            writable: state.writable,
++            setPatToken: setPatToken,
++          }),
++
+           (state.servers && state.servers.length > 0)
+             ? jsxRuntime.jsx('div', {
+                 className: 'dsh-taihu-list',
+@@ -1039,6 +1215,17 @@ window.__ModuleLoader__.load({
+         copyLink: '复制链接',
+         copied: '已复制',
+         authorizeHint: '在能访问太湖认证的浏览器里打开该链接完成认证（手机 iOA 确认）；完成后这里会自动显示「已连接」。',
++        authModeLabel: '认证方式',
++        authModeTaihu: '太湖授权',
++        authModePat: '手动令牌',
++        authModeTaihuHint: '标准 OAuth 2.1（PKCE + 动态注册）：点「连接」后浏览器完成太湖统一认证，token 到期前自动刷新。',
++        authModePatHint: '网关支持静态 Authorization 时使用：直接用手动令牌（太湖 PAT）挂载，不跑 OAuth，也不会自动刷新——令牌过期需重新粘贴。',
++        tokenLabel: '令牌（PAT）',
++        tokenPlaceholder: 'tai_pat_... 或 Bearer tai_pat_...',
++        tokenAddedHint: '（失焦即写入，新增后自动挂载）',
++        defaultTokenLabel: '默认令牌',
++        defaultTokenHint: '所有「手动令牌」服务器共用；每台服务器也可以在自己的卡片里填专用令牌覆盖它。令牌申请：https://tai.it.woa.com/user/pat',
++        noPatServerHint: '当前没有「手动令牌」服务器。把某台卡片的认证方式切成「手动令牌」即可使用这里的默认值。',
+       },
+       en: {
+         intro: 'Configure each Taihu-authenticated MCP streamable-http endpoint independently. Each server runs its own OAuth flow (separate token). Disconnect first to unregister tools without revoking the token.',
+@@ -1073,6 +1260,17 @@ window.__ModuleLoader__.load({
+         copyLink: 'Copy link',
+         copied: 'Copied',
+         authorizeHint: 'Open this link in any browser that can reach the Taihu auth server (confirm on mobile iOA); this card switches to Connected automatically once done.',
++        authModeLabel: 'Authentication',
++        authModeTaihu: 'Taihu OAuth',
++        authModePat: 'Manual token',
++        authModeTaihuHint: 'Standard OAuth 2.1 (PKCE + dynamic registration): Connect opens the browser for Taihu SSO and the token refreshes automatically.',
++        authModePatHint: 'For gateways that accept a static Authorization header: mounts with the manual token (Taihu PAT) and skips OAuth entirely — no refresh, so re-paste the token when it expires.',
++        tokenLabel: 'Token (PAT)',
++        tokenPlaceholder: 'tai_pat_... or Bearer tai_pat_...',
++        tokenAddedHint: '(saved on blur, mounted right after adding)',
++        defaultTokenLabel: 'Default token',
++        defaultTokenHint: 'Shared by every manual-token server; a server card can override it with its own token. Issue tokens at https://tai.it.woa.com/user/pat',
++        noPatServerHint: 'No manual-token servers yet. Switch a card to 「Manual token」to use this default.',
+       },
+     };
+ 

@@ -1,0 +1,246 @@
+diff --git a/lib/index.js b/lib/index.js
+index 6684e6f..fc3fdd2 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -55,10 +55,20 @@ export const Config = z.object({
+   mode: z.union([z.const('local'), z.const('remote')]).default('local').volatile(),
+   /** remote 模式的公网入口基址（如 https://dsh.example.com），只有 remote 用得到。 */
+   publicBaseUrl: z.string().default('').volatile(),
++  /**
++   * 「手动令牌」服务器共用的默认令牌（太湖个人访问令牌 PAT，https://tai.it.woa.com/user/pat）。
++   * 每台服务器可在自己的 token 字段里覆盖；两处都为空时该服务器无法连接。
++   * 注意：与 OAuth 得到的 token 不同，PAT 由用户手工粘贴，插件无法刷新它，过期需重新填。
++   */
++  patToken: z.string().default('').volatile(),
+   mcpServers: z.array(z.object({
+     url: z.string().required(),
+     serverName: z.string().pattern(/^[A-Za-z0-9_-]{1,32}$/).required(),
+     enabled: z.boolean().default(true),
++    /** taihu：走太湖 OAuth 授权（默认）；pat：直接用手动令牌挂载，完全不进 OAuth 流程。 */
++    authMode: z.union([z.const('taihu'), z.const('pat')]).default('taihu'),
++    /** 该服务器专用的手动令牌；留空则回落到全局 patToken。 */
++    token: z.string().default(''),
+   })).default([]).volatile(),
+   scope: z.string().default('openid profile offline offline_access'),
+   clientName: z.string().default('@tencent/dsh-plugin-taihu-oauth'),
+@@ -95,6 +105,48 @@ function isRemoteMode(config) {
+   return readField(config, 'mode', 'local') === 'remote';
+ }
+ 
++/* ─────────────────── 手动令牌（PAT）模式 ─────────────────── */
++
++/**
++ * 该服务器是否走「手动令牌」模式。
++ * PAT 模式下插件**不做**任何 OAuth：直接拿用户填的令牌当 Bearer 挂载 mcp-client 条目。
++ * 适用于网关支持静态 Authorization 的场景（如公司内网 iwiki/tapd/km 的 *.mcp.woa.com）。
++ */
++function isPatServer(server) {
++  return (server?.authMode ?? 'taihu') === 'pat';
++}
++
++/** 取该服务器要用的令牌：卡片 token 优先，留空回落到全局 patToken；统一去掉误粘的 Bearer 前缀。 */
++function serverToken(server, config) {
++  const own = String(server?.token ?? '').trim();
++  const fallback = String(readField(config, 'patToken', '') ?? '').trim();
++  const raw = own !== '' ? own : fallback;
++  if (raw === '') return '';
++  return raw.replace(/^Bearer\s+/i, '').trim();
++}
++
++/**
++ * PAT 记录：复用 grants 表的形状，让状态/挂载/断开三处逻辑与 OAuth 完全共用，
++ * 不必为 PAT 单开一条存储链路。特征：issuer = 'pat'、accessToken 即用户令牌、
++ * accessTokenExpiresAt = 0（表示未知/不刷新，scheduleRefresh 会因此直接跳过）。
++ */
++function patRecord(id, server, token) {
++  return {
++    key: id,
++    url: server.url,
++    serverName: server.serverName,
++    issuer: 'pat',
++    clientId: 'pat',
++    clientSecretExpiresAt: 0,
++    tokenEndpointAuthMethod: 'none',
++    clientName: 'pat',
++    scope: '',
++    accessToken: token,
++    accessTokenExpiresAt: 0,
++    entryResource: server.url,
++  };
++}
++
+ /**
+  * remote 模式：由 publicBaseUrl 推导本次 DCR 要注册的 redirect_uri。
+  * 必须是 https（公网回调；太湖授权服务器不接受 http 的非回环回调），
+@@ -541,6 +593,7 @@ function listServers(config) {
+     url: s.url,
+     serverName: s.serverName,
+     enabled: s.enabled !== false,
++    authMode: isPatServer(s) ? 'pat' : 'taihu',
+   }));
+ }
+ 
+@@ -594,6 +647,41 @@ async function releaseStale(ctx, live, { logger, grantState, detached, cancelRem
+ }
+ 
+ async function restoreOne(ctx, config, id, server, { logger, connections, grants, grantState, detached, setProgress, setProgressError }) {
++  // 手动令牌（PAT）服务器：启动恢复与配置热更新走这条分支。
++  // 与 OAuth 的区别只有「令牌从哪来」——令牌在配置里，改完当次热更新就要重新挂载，
++  // 所以这里按 g.patToken 对比，令牌没变则保持原条目不动（避免无谓重连）。
++  if (isPatServer(server)) {
++    if (detached.has(id)) {
++      logger.info(`taihu[${id}] disconnected by user in this session — skipped`);
++      return;
++    }
++    const token = serverToken(server, config);
++    const existing = grantState.get(id);
++    if (token === '') {
++      // 令牌被清空：下线工具，避免继续用旧令牌
++      if (existing) {
++        if (existing.timer) clearTimeout(existing.timer);
++        grantState.delete(id);
++        try {
++          const loaderId = loaderEntryIdFor(id);
++          if (ctx.loader.resolve(loaderId)) await ctx.loader.remove(loaderId);
++        } catch { /* not present */ }
++        logger.info(`taihu[${id}] PAT cleared — tools unmounted`);
++      }
++      return;
++    }
++    if (existing && existing.patToken === token) return;
++    const record = patRecord(id, server, token);
++    const g = { record, timer: null, refreshPromise: null, needsReauth: false, patToken: token };
++    grantState.set(id, g);
++    try {
++      await provisionMcpEntry(ctx, id, server, record);
++      logger.info(`taihu[${id}] pat mounted (serverName=${server.serverName})`);
++    } catch (error) {
++      logger.warn(`taihu[${id}] pat mount failed: ${error.message}`);
++    }
++    return;
++  }
+   if (!config.persist) return;
+   // 已恢复/已连接的服务器不重复处理：热更新会重跑 restoreAll，
+   // 这里避免覆盖运行中的刷新定时器。
+@@ -669,6 +757,8 @@ async function connectMany(ctx, config, args, deps) {
+  */
+ async function connectOne(ctx, config, id, server, deps) {
+   const { logger, grantState, detached, setProgress, setProgressError } = deps;
++  // 手动令牌服务器不跑 OAuth：直接挂载即可（令牌没有刷新语义，重连就是重新挂一次）。
++  if (isPatServer(server)) return connectPat(ctx, config, id, server, deps);
+   const g = grantState.get(id);
+   if (g?.record?.accessToken && !g.needsReauth) {
+     const exp = g.record.accessTokenExpiresAt ?? 0;
+@@ -758,6 +848,36 @@ async function connectOne(ctx, config, id, server, deps) {
+   }
+ }
+ 
++/**
++ * 手动令牌（PAT）连接：不走 OAuth，直接把用户填的令牌当 Bearer 挂载。
++ * 失败原因通常只有两种：没填令牌，或 mcp-client 连不上（令牌过期时 URL 会 401）。
++ */
++async function connectPat(ctx, config, id, server, deps) {
++  const { logger, grantState, detached, setProgress, setProgressError } = deps;
++  detached?.delete(id);
++  deps.cancelRemoteFor?.(id, '手动令牌服务器无需等待授权', { silent: true });
++  const token = serverToken(server, config);
++  if (token === '') {
++    const message = `${server.serverName}：未设置令牌。请在该卡片的「令牌」里填入太湖个人访问令牌（PAT），或填写顶部「默认令牌」。`;
++    setProgressError?.(id, message);
++    return { ok: false, message: `[${server.serverName}] ${message}` };
++  }
++  try {
++    setProgress?.(id, 'mounted', `用手动令牌挂载 mcp__${server.serverName}__* …`);
++    const record = patRecord(id, server, token);
++    const g = { record, timer: null, refreshPromise: null, needsReauth: false, patToken: token };
++    grantState.set(id, g);
++    await provisionMcpEntry(ctx, id, server, record);
++    setProgress?.(id, 'mounted', '已连接（手动令牌）');
++    logger.info(`taihu[${id}] pat mounted on demand (serverName=${server.serverName})`);
++    return { ok: true, message: `✅ 已用手动令牌连接 ${server.serverName}（工具 mcp__${server.serverName}__*）` };
++  } catch (error) {
++    grantState.delete(id);
++    setProgressError?.(id, `${server.serverName} 挂载失败：${error.message}`);
++    return { ok: false, message: `[${server.serverName}] 挂载失败：${error.message}` };
++  }
++}
++
+ /** remote：等公网回调 → 换 token → 挂载。后台执行，失败只进进度面板（调用方早已返回）。 */
+ async function continueRemoteAuthorization(ctx, config, id, server, deps, { waitForCallback, state, flow }) {
+   try {
+@@ -825,17 +945,17 @@ async function exchangeAndMount(ctx, config, id, server, deps, { code, metadata,
+ }
+ 
+ /* 状态 */
+-function statusMany(config, args, { connections, grantState, pendingAuthorizeUrlFor }) {
++function statusMany(config, args, { connections, grantState, pendingAuthorizeUrlFor, detached }) {
+   const server = resolveServer(config, args);
+   if (server) {
+     const id = serverId(server.url, server.serverName);
+-    return statusOne(server, id, { connections, grantState, pendingAuthorizeUrlFor });
++    return statusOne(server, id, { connections, grantState, pendingAuthorizeUrlFor, detached });
+   }
+   const lines = ['太湖统一认证 MCP 连接状态：'];
+   const detail = { servers: [] };
+   for (const s of enabledServers(config)) {
+     const id = serverId(s.url, s.serverName);
+-    const r = statusOne(s, id, { connections, grantState, pendingAuthorizeUrlFor });
++    const r = statusOne(s, id, { connections, grantState, pendingAuthorizeUrlFor, detached });
+     lines.push(r.message);
+     detail.servers.push(r.detail);
+   }
+@@ -843,17 +963,23 @@ function statusMany(config, args, { connections, grantState, pendingAuthorizeUrl
+   return { ok: true, message: lines.join('\n\n'), detail };
+ }
+ 
+-function statusOne(server, id, { connections, grantState, pendingAuthorizeUrlFor }) {
++function statusOne(server, id, { connections, grantState, pendingAuthorizeUrlFor, detached }) {
+   const g = grantState.get(id);
+   const conn = connections.get(id);
++  const pat = isPatServer(server);
+   // remote 模式：授权已在浏览器侧发起、还没回来（详情里带上链接，模型可直接转给使用者）
+   const pendingAuthorizeUrl = pendingAuthorizeUrlFor?.(id) ?? null;
+   const lines = [`[${server.serverName}] 网关：${server.url}`];
++  if (pat) lines.push(`  认证方式：手动令牌（PAT）`);
+   if (g?.record?.accessToken) {
+     const exp = g.record.accessTokenExpiresAt;
+     lines.push(`  状态：${g.needsReauth ? '需重新授权' : '已连接'}`);
+     if (exp) lines.push(`  token 到期：${new Date(exp).toISOString()}`);
+-    if (g.record.issuer) lines.push(`  授权服务器：${g.record.issuer}`);
++    if (g.record.issuer && !pat) lines.push(`  授权服务器：${g.record.issuer}`);
++  } else if (pat) {
++    lines.push(detached?.has(id)
++      ? '  状态：已断开（令牌已配置，点「连接」重新挂载）'
++      : '  状态：未挂载（在该卡片「令牌」填入 PAT，或点「连接」）');
+   } else if (pendingAuthorizeUrl !== null) {
+     lines.push(`  状态：等待浏览器完成太湖认证`);
+     lines.push(`  授权链接：${pendingAuthorizeUrl}`);
+@@ -868,6 +994,7 @@ function statusOne(server, id, { connections, grantState, pendingAuthorizeUrlFor
+       id,
+       url: server.url,
+       serverName: server.serverName,
++      authMode: pat ? 'pat' : 'taihu',
+       connected: !!g?.record?.accessToken,
+       needsReauth: g?.needsReauth ?? false,
+       expiresAt: g?.record?.accessTokenExpiresAt ? new Date(g.record.accessTokenExpiresAt).toISOString() : null,
+@@ -880,7 +1007,7 @@ function snapshotAll(config, deps) {
+   const list = [];
+   for (const s of enabledServers(config)) {
+     const id = serverId(s.url, s.serverName);
+-    list.push(statusOne(s, id, { connections: emptyConnections, grantState: deps.grantState, pendingAuthorizeUrlFor: deps.pendingAuthorizeUrlFor }).detail);
++    list.push(statusOne(s, id, { connections: emptyConnections, grantState: deps.grantState, pendingAuthorizeUrlFor: deps.pendingAuthorizeUrlFor, detached: deps.detached }).detail);
+   }
+   return { ok: true, message: 'OK', detail: { servers: list } };
+ }
+@@ -1074,9 +1201,8 @@ async function handleApiRequest(req, res, deps) {
+ 
+ function readJsonBody(req) {
+   return new Promise((resolve, reject) => {
+-    // 空 body（content-length=0 或缺失）→ 立即 resolve({})
+-    const declared = Number(req.headers['content-length']);
+-    if (!Number.isFinite(declared) || declared <= 0) return resolve({});
++    // 不依赖 content-length：分块传输（或被代理剥掉该头）时也要读 body；无 body 则 end 立即触发 → {}
++
+     const chunks = [];
+     req.on('data', (c) => chunks.push(c));
+     req.on('end', () => {

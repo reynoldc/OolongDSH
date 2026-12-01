@@ -1,0 +1,5 @@
+# Patch files must keep their exact bytes: context lines are matched verbatim,
+# and core.autocrlf would otherwise rewrite them to CRLF on checkout and make
+# every hunk fail to apply against the LF sources.
+*.patch -text
+*.diff  -text
