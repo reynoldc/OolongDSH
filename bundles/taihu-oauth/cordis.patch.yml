@@ -1,0 +1,23 @@
+# @tencent/dsh-plugin-taihu-oauth layer.
+# Registers the taihu-oauth plugin, which manages N Taihu-authenticated MCP
+# streamable-http gateways (each with its own OAuth grant, token and tool
+# namespace) and exposes dsh_taihu_* tools to trigger connect / status / disconnect.
+#
+# 服务器列表与授权模式在设置面板（⚙️ → 太湖认证）维护，落在当前 profile 的配置 patch 里。
+# 若要在 profile 的 cordis.patch.yml 里预置默认值（注意：这是 base 层，用户在设置面板的
+# 修改写在 user 层，会整体覆盖本层）：
+#   - id: taihu-oauth
+#     config:
+#       mode: local                    # local（默认，宿主开浏览器 + 127.0.0.1 回调）| remote（公网回调）
+#       publicBaseUrl: ''              # 仅 remote 需要：如 https://dsh.example.com
+#       mcpServers:
+#         - url: https://mcpgw.knot.woa.com/tapd/
+#           serverName: tapd_taihu
+#           enabled: true
+- insert:
+    - id: taihu-oauth
+      name: '@tencent/dsh-plugin-taihu-oauth'
+      config:
+        mode: local
+        publicBaseUrl: ''
+        mcpServers: []
